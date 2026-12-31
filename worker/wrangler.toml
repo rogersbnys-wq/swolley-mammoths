@@ -1,0 +1,12 @@
+name = "swolley-coach"
+main = "index.js"
+compatibility_date = "2026-12-01"
+
+[vars]
+ALLOWED_ORIGINS = "https://rogersbnys-wq.github.io,http://localhost:5173"
+
+# at most 20 requests a minute; one question uses 2 to 5
+[[ratelimits]]
+name = "LIMIT"
+namespace_id = "1001"
+simple = { limit = 20, period = 60 }

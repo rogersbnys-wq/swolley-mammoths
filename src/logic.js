@@ -207,7 +207,10 @@ export function prettyDate(key) {
 
 export function daysAgo(key, now = new Date()) {
   const [y, m, d] = key.split("-").map(Number);
-  const diff = Math.round((now - new Date(y, m - 1, d)) / 86400000);
+  /* whole calendar days: measured midnight to midnight, so an afternoon
+     doesn't round yesterday up to "2d ago" */
+  const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const diff = Math.round((midnight - new Date(y, m - 1, d)) / 86400000);
   if (diff <= 0) return "today";
   if (diff === 1) return "yesterday";
   if (diff < 14) return `${diff}d ago`;
@@ -581,7 +584,18 @@ export function pace(goal, data, unit, now = new Date()) {
   const { value: targetValue, deadline, baseline } = goal.target;
   const start = new Date(`${baseline.date}T00:00:00`);
   const end = new Date(`${deadline}T00:00:00`);
-  const totalWeeks = Math.max((end - start) / (7 * 86400000), 1e-9);
+  /* day counts are rounded before converting to weeks, not divided
+     straight from raw milliseconds: two local midnights N days apart
+     aren't exactly N*24h apart across a DST transition (one of them
+     silently shifts its UTC offset by an hour), which showed up as a
+     real fractional error in neededPerWeek/elapsedWeeks for any goal
+     whose baseline-to-deadline window crossed a DST change — passing
+     in CI (UTC has no DST) but not on a real device in a zone that
+     observes it. Rounding to the nearest whole day first absorbs that
+     ≤1-hour slop at exactly the granularity these dates are actually
+     defined at, the same way ageDays()/daysAgo() already do. */
+  const totalDays = Math.max(Math.round((end - start) / 86400000), 1e-9);
+  const totalWeeks = totalDays / 7;
   const totalNeeded = targetValue - baseline.value;
   const neededPerWeek = totalNeeded / totalWeeks;
 
@@ -594,11 +608,13 @@ export function pace(goal, data, unit, now = new Date()) {
     };
   }
 
-  const elapsedWeeks = Math.max((now - start) / (7 * 86400000), 0);
+  const elapsedDays = Math.max(Math.round((now - start) / 86400000), 0);
+  const elapsedWeeks = elapsedDays / 7;
   const expectedByNow = baseline.value + neededPerWeek * elapsedWeeks;
   const direction = targetValue >= baseline.value ? 1 : -1;
   const gap = (current - expectedByNow) * direction; // positive = ahead or on pace
-  const weeksLeft = Math.max((end - now) / (7 * 86400000), 0);
+  const remainingDays = Math.max(Math.round((end - now) / 86400000), 0);
+  const weeksLeft = remainingDays / 7;
   const remaining = (targetValue - current) * direction;
   const requiredPerWeekNow = weeksLeft > 1e-9 ? (remaining / weeksLeft) * direction : (remaining <= 0 ? 0 : Infinity);
 

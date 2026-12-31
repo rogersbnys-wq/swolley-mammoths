@@ -145,6 +145,20 @@ main suite. `src/App.test.jsx` adds a handful of render-level smoke tests on top
 
 ---
 
+## The AI coach (optional)
+
+On the Coach tab you can ask questions about your own training. It's off until you connect it.
+
+- `src/coach.js` is the harness: the rules, six read-only tools built on `logic.js`, and the
+  loop that lets the model look things up before it answers. It can't change your data.
+- `worker/` is a small relay that holds the API key. Setup is in
+  [`worker/README.md`](worker/README.md).
+- The log still lives on the phone. When you ask something, the parts needed to answer it
+  are sent through your relay to Anthropic.
+- The address and passcode are stored apart from the log, so they're never in a JSON export.
+
+---
+
 ## What's next
 
 - **Phase 1–3.5** ✅ — exercise library, five exercise modes, plans with mid-session swap,

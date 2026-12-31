@@ -11,6 +11,7 @@ import {
   equivalentLoad, substitutedPoints, adherence, sessionSummary,
   weeklyCapabilityStatus,
 } from "./logic.js";
+import CoachChat from "./CoachChat.jsx";
 
 /* a small colored dot for an exercise's primary capability — the
    capability taxonomy exists in the data model but was invisible in
@@ -73,6 +74,10 @@ function saveData(data) {
   try { localStorage.setItem(KEY, JSON.stringify(data)); return true; }
   catch (e) { console.error("save failed", e); return false; }
 }
+
+/* where the app runs. The default is this phone's browser. The private copy
+   inside Claude passes its own (see src/private/main.jsx). */
+const PHONE = { load: loadData, save: saveData };
 
 /* ============================================================
    PIECES
@@ -519,7 +524,10 @@ function RestTimer({ endAt, total, onExtend, onSkip }) {
    APP
    ============================================================ */
 
-export default function SwolleyMammoths() {
+export default function SwolleyMammoths({ host = PHONE }) {
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [saveState, setSaveState] = useState("saved");
+  const [dialog, setDialog] = useState(null); // { text, yes, act }
   const [data, setData] = useState(null);
   const [tab, setTab] = useState("today");
   const [openExId, setOpenExId] = useState(null);
@@ -561,8 +569,24 @@ export default function SwolleyMammoths() {
   const [activeDay, setActiveDay] = useState(0); // which day of a multi-day program is being edited
   const [showSummary, setShowSummary] = useState(false);
 
-  useEffect(() => { setData(loadData() || seed()); }, []);
-  useEffect(() => { if (data) saveData(data); }, [data]);
+  /* a failed load shows an error. It must never fall through to an empty
+     log, because the next save would write over the real one. */
+  const boot = async () => {
+    setLoadFailed(false);
+    try { setData((await host.load()) || seed()); }
+    catch (e) { console.error("load failed", e); setLoadFailed(true); }
+  };
+  useEffect(() => { host.onStatus?.(setSaveState); boot(); }, []);
+  useEffect(() => { if (data) host.save(data); }, [data]);
+  useEffect(() => {
+    if (!host.refresh) return;
+    const seen = async () => {
+      if (document.visibilityState === "hidden") { host.flush(); return; }
+      try { const d = await host.refresh(); if (d) setData(d); } catch (e) { console.warn("refresh skipped", e); }
+    };
+    document.addEventListener("visibilitychange", seen);
+    return () => document.removeEventListener("visibilitychange", seen);
+  }, []);
 
   const unit = data?.unit || "lb";
   const spec = PLATE_SPEC[unit];
@@ -849,8 +873,10 @@ export default function SwolleyMammoths() {
     const w = data.workouts.find((x) => x.id === workoutId);
     if (!w) return;
     const n = w.sets.length;
-    if (!window.confirm(`Delete the ${prettyDate(w.date)} session (${n} set${n === 1 ? "" : "s"})? This can't be undone.`)) return;
-    setData((d) => ({ ...d, workouts: d.workouts.filter((x) => x.id !== workoutId) }));
+    setDialog({
+      text: `Delete the ${prettyDate(w.date)} session (${n} set${n === 1 ? "" : "s"})? This can't be undone.`, yes: "Delete",
+      act: () => setData((d) => ({ ...d, workouts: d.workouts.filter((x) => x.id !== workoutId) })),
+    });
   };
 
   /* §6.1 step 4 — one tap logs the whole warmup ramp, each set
@@ -1016,8 +1042,8 @@ export default function SwolleyMammoths() {
   };
 
   const removeGoal = (goal) => {
-    if (!window.confirm(`Delete the goal "${goal.label}"? This can't be undone.`)) return;
-    setData((d) => ({ ...d, goals: d.goals.filter((g) => g.id !== goal.id) }));
+    setDialog({ text: `Delete the goal "${goal.label}"? This can't be undone.`, yes: "Delete", act: () => {
+    setData((d) => ({ ...d, goals: d.goals.filter((g) => g.id !== goal.id) })); } });
   };
 
   const armTarget = (goalId, target) => {
@@ -1025,7 +1051,16 @@ export default function SwolleyMammoths() {
     setArmingGoalId(null);
   };
 
-  const exportJSON = () => {
+  const exportJSON = async () => {
+    if (host.exportFile) {
+      try { await host.exportFile(`swolley-mammoths-${today}.json`, JSON.stringify(data, null, 2)); }
+      catch (e) {
+        if (e?.code !== "declined") setDialog({ text: "Couldn't save the file here. Try opening this page in a browser." });
+        return;
+      }
+      setData((d) => ({ ...d, lastExportAt: today }));
+      return;
+    }
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -1038,6 +1073,7 @@ export default function SwolleyMammoths() {
      IndexedDB) can be evicted by Safari under disk pressure, so a
      working import path is safety-critical on iPhone, not a nicety */
   const importFileRef = useRef(null);
+  const bringRef = useRef(null);
   const triggerImport = () => importFileRef.current?.click();
   const handleImportFile = (e) => {
     const file = e.target.files?.[0];
@@ -1046,14 +1082,19 @@ export default function SwolleyMammoths() {
     const reader = new FileReader();
     reader.onload = () => {
       const imported = importData(reader.result);
-      if (!imported) { alert("That file doesn't look like a Swolley Mammoths export."); return; }
-      if (!window.confirm("Import this file? It replaces everything currently on this device.")) return;
-      setData(imported);
+      if (!imported) { setDialog({ text: "That file doesn't look like a Swolley Mammoths export." }); return; }
+      const n = imported.workouts.filter((w) => w.sets.length).length;
+      setDialog({
+        text: `Import ${n} session${n === 1 ? "" : "s"}? This replaces everything in ${host.private ? "this copy" : "the app on this device"}.`,
+        yes: "Import", act: () => setData(imported),
+      });
     };
     reader.readAsText(file);
   };
 
-  if (!data) return <div className="app"><style>{CSS}</style><div className="boot">waking the herd…</div></div>;
+  if (!data) return <div className="app"><style>{CSS}</style>{loadFailed
+    ? <div className="boot loadfail"><p>Couldn't reach your saved log. Nothing was changed.</p><button className="sheet__addb" onClick={boot}>Try again</button></div>
+    : <div className="boot">waking the herd…</div>}</div>;
 
   const backupDue = needsBackupReminder(data);
 
@@ -1460,9 +1501,17 @@ export default function SwolleyMammoths() {
       <main className="body body--wide">
         {tab === "today" && (
           <>
+            {host.private && !data.workouts.some((w) => w.sets.length) && (
+              <div className="bring">
+                <div className="bring__t">Bring your log over</div>
+                <p>In the Swolley app on your phone, open History and tap Export ledger as JSON. Then pick that file here.</p>
+                <button className="sheet__addb" onClick={() => bringRef.current?.click()}>Choose the file</button>
+                <input ref={bringRef} type="file" accept="application/json,.json" hidden onChange={handleImportFile} aria-label="Swolley export file" />
+              </div>
+            )}
             {backupDue && (
               <button className="backupnag" onClick={() => { exportJSON(); }}>
-                <span>It's been a while since you backed up — your log only lives on this device.</span>
+                <span>{host.private ? "It's been a while since you saved a backup file." : "It's been a while since you backed up — your log only lives on this device."}</span>
                 <span className="backupnag__cta">Export now →</span>
               </button>
             )}
@@ -1570,6 +1619,7 @@ export default function SwolleyMammoths() {
 
         {tab === "coach" && (
           <>
+            <CoachChat data={data} unit={unit} askWith={host.ask} />
             <div className="prompt">Your verdict</div>
             {(data.goals || []).length === 0 && (
               <div className="empty">No goals yet. Add one so the Coach has something to evaluate your training against.</div>
@@ -1865,6 +1915,10 @@ export default function SwolleyMammoths() {
         </div>
       )}
 
+      {saveState === "failed" && (
+        <div className="savefail" role="alert"><span>Not saved to Claude yet. It's kept on this device.</span><button onClick={() => host.flush()}>Try again</button></div>
+      )}
+
       <nav className="nav">
         {[["today","Today"],["plans","Plans"],["coach","Coach"],["lifts","Lifts"],["history","History"]].map(([k, l]) => (
           <button key={k} className={`nav__b ${tab === k ? "on" : ""}`} onClick={() => setTab(k)}>{l}</button>
@@ -1878,9 +1932,21 @@ export default function SwolleyMammoths() {
         <BodyweightSheet
           log={data.bodyweightLog || []} unit={unit}
           onSave={(value, date) => logBodyweight(value, date)}
-          onDelete={(date) => { if (window.confirm("Delete this bodyweight entry? This can't be undone.")) deleteBodyweightEntry(date); }}
+          onDelete={(date) => { setDialog({ text: "Delete this bodyweight entry? This can't be undone.", yes: "Delete", act: () => deleteBodyweightEntry(date) }); }}
           onClose={() => setBwSheet(false)}
         />
+      )}
+
+      {dialog && (
+        <div className="sheet sheet--top" onClick={() => setDialog(null)}>
+          <div className="sheet__in" role="alertdialog" aria-label={dialog.text} onClick={(e) => e.stopPropagation()}>
+            <div className="ask__t">{dialog.text}</div>
+            <div className="ask__b">
+              <button className="ask__no" onClick={() => setDialog(null)}>{dialog.act ? "Cancel" : "OK"}</button>
+              {dialog.act && <button className="sheet__addb" onClick={() => { setDialog(null); dialog.act(); }}>{dialog.yes}</button>}
+            </div>
+          </div>
+        </div>
       )}
 
       {planSheet && (
@@ -2209,6 +2275,39 @@ const CSS = `
 .hero__headline{display:block;font-size:14.5px;line-height:1.4;margin-top:5px;}
 
 .coach__section{margin-top:22px;}
+.loadfail{text-align:center;padding:0 28px;font-family:var(--sans);font-size:15px;line-height:1.5;color:var(--chalk);}
+.sheet--top{z-index:40;}
+.ask__t{padding:22px 18px 6px;font-size:16px;line-height:1.45;}
+.ask__b{display:flex;gap:10px;padding:14px 18px calc(24px + env(safe-area-inset-bottom));}
+.ask__b button{flex:1;min-height:46px;}
+.app .ask__no{border:1px solid var(--line);border-radius:6px;font-size:14px;}
+.app .ask__b .sheet__addb,.app .bring .sheet__addb,.app .loadfail .sheet__addb{background:var(--chalk);color:#1A1D22;min-height:46px;}
+.savefail{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 18px;font-size:13px;line-height:1.4;background:#3A2526;}
+.savefail button{color:var(--gold);font-weight:600;padding:8px 0;flex:0 0 auto;}
+.bring{padding:16px;margin-bottom:20px;border:1px solid var(--gold);border-radius:10px;background:rgba(217,165,33,.08);}
+.bring__t{font-size:16px;font-weight:600;}
+.bring p{font-size:14px;line-height:1.5;margin:6px 0 12px;}
+.chat{margin-bottom:22px;padding:14px 15px;border:1px solid var(--line);border-radius:10px;}
+.chat__hd{display:flex;justify-content:space-between;align-items:baseline;}
+.chat__links button{font-size:13px;color:var(--dim);padding:6px 0 6px 14px;}
+.chat__intro{font-size:14px;line-height:1.5;margin:0 0 4px;}
+.chat__starters{display:flex;flex-direction:column;gap:7px;margin-bottom:10px;}
+.chat__starters button{text-align:left;padding:12px 13px;background:var(--raised);border:1px solid var(--line);border-radius:8px;font-size:14px;}
+.chat__m{font-size:15px;line-height:1.5;margin-bottom:12px;overflow-wrap:anywhere;}
+.chat__m p{margin:0 0 8px;}
+.chat__m--user{background:var(--raised);border-radius:8px;padding:10px 12px;margin-left:28px;}
+.chat__li{padding-left:15px;position:relative;margin-bottom:5px;}
+.chat__li::before{content:"";position:absolute;left:3px;top:.65em;width:5px;height:5px;border-radius:50%;background:var(--gold);}
+.chat__busy{font-size:14px;color:var(--gold);margin-bottom:12px;}
+.chat__err{font-size:14px;line-height:1.45;color:#F0A29F;margin-bottom:10px;}
+.chat__row{display:flex;gap:7px;}
+.chat__row .sheet__input{font-size:16px;}
+.chat__row .sheet__addb,.chat__form .sheet__addb{background:var(--chalk);color:#1A1D22;}
+.chat .chat__row .sheet__addb:disabled{opacity:.45;}
+.chat__fine{font-size:12px;line-height:1.45;color:var(--dim);margin-top:9px;}
+.chat__form{padding:14px 18px calc(26px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:12px;overflow-y:auto;}
+.chat__form label{display:flex;flex-direction:column;gap:6px;font-size:13px;color:var(--dim);}
+.chat__form .sheet__input{flex:none;font-size:16px;}
 .verdict{padding:14px 15px;border-radius:10px;background:var(--raised);border:1px solid var(--line);border-left:3px solid var(--dim);margin-bottom:10px;}
 .verdict--red{border-left-color:var(--red);}
 .verdict--amber{border-left-color:var(--gold);}
