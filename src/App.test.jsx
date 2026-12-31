@@ -94,4 +94,34 @@ describe("SwolleyMammoths", () => {
     expect(await screen.findByText(/Pick a day before today/)).toBeInTheDocument();
     expect(screen.getByLabelText("Which day?").value).toBe(before);
   });
+
+  const openPicker = async () => {
+    render(<App />);
+    await screen.findByText(/SWOLLEY/);
+    fireEvent.click(screen.getByText("Freestyle — no plan"));
+    fireEvent.click(await screen.findByText("+ Add a single exercise"));
+  };
+
+  it("filters the picker by category, and logs a Hyrox station by weight, distance and time", async () => {
+    await openPicker();
+    fireEvent.click(screen.getByRole("button", { name: "Calves" }));
+    expect(screen.getByText("Seated Calf Raise")).toBeInTheDocument();
+    expect(screen.queryByText("Back Squat")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Hyrox" }));
+    fireEvent.click(screen.getByText("Sled Push"));
+    fireEvent.click(await screen.findByText("Sled Push"));
+    fireEvent.click(await screen.findByText("Log set"));
+    expect(saved().workouts[0].sets[0]).toMatchObject({ exerciseId: "x-sled-push", meters: 50, seconds: 60 });
+    expect(await screen.findByText("New best — 50m · 1:00")).toBeInTheDocument();
+  });
+
+  it("creates an exercise from a search with no match", async () => {
+    await openPicker();
+    fireEvent.change(screen.getByLabelText("Search exercises"), { target: { value: "Zercher hold" } });
+    fireEvent.click(screen.getByText("+ Create your own"));
+    fireEvent.change(screen.getByLabelText("Main muscle"), { target: { value: "Core" } });
+    fireEvent.click(screen.getByText("Add exercise"));
+    expect(await screen.findByText("Zercher hold")).toBeInTheDocument();
+    expect(saved().exercises.find((e) => e.name === "Zercher hold")).toMatchObject({ muscle: "Core", group: "Core" });
+  });
 });

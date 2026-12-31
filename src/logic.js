@@ -5,6 +5,8 @@
    for why: it's what lets an LLM (or a test suite) slot in later.
    ============================================================ */
 
+import { LIBRARY } from "./library.js";
+
 /* ---------- exercise modes ---------- */
 
 export const MODES = {
@@ -14,7 +16,17 @@ export const MODES = {
   bodyweight: { label: "Bodyweight", fields: ["added", "reps"] },
   timed: { label: "Timed / carry", fields: ["weight", "seconds"] },
   cardio: { label: "Cardio", fields: ["distance", "seconds"] },
+  /* sleds, race carries, lunges for distance: moving a load over a set
+     course, where less time is better (the opposite of "timed") */
+  course: { label: "Weight + distance", fields: ["weight", "meters", "seconds"] },
 };
+
+/* modes logged as weight and reps, so a 1RM means something */
+export const isRepMode = (mode) => !["timed", "cardio", "course"].includes(mode);
+
+const METERS_PER_MILE = 1609.344;
+export const toMeters = (miles) => Math.round((miles || 0) * METERS_PER_MILE);
+export const toMiles = (meters) => (meters || 0) / METERS_PER_MILE;
 
 /* a scheme is how the work was structured, independent of the exercise's
    equipment mode — AMRAP or EMOM can be applied to any exercise (not just
@@ -77,29 +89,7 @@ export const CAPABILITY_COLORS = Object.fromEntries(
 
 /* ---------- seed data ---------- */
 
-export const SEED_EXERCISES = [
-  { id: "e1", name: "Back Squat", group: "Legs", mode: "barbell", capabilities: ["squat"] },
-  { id: "e2", name: "Bench Press", group: "Push", mode: "barbell", capabilities: ["horizontal_press"] },
-  { id: "e3", name: "Deadlift", group: "Pull", mode: "barbell", capabilities: ["hinge"] },
-  { id: "e4", name: "Overhead Press", group: "Push", mode: "barbell", capabilities: ["vertical_press"] },
-  { id: "e5", name: "Barbell Row", group: "Pull", mode: "barbell", capabilities: ["horizontal_pull"] },
-  { id: "e6", name: "Romanian Deadlift", group: "Legs", mode: "barbell", capabilities: ["hinge"] },
-  { id: "e7", name: "Incline Dumbbell Press", group: "Push", mode: "dumbbell", capabilities: ["horizontal_press"] },
-  { id: "e8", name: "Dumbbell Row", group: "Pull", mode: "dumbbell", capabilities: ["horizontal_pull"] },
-  { id: "e9", name: "Pull-Up", group: "Pull", mode: "bodyweight", capabilities: ["vertical_pull"] },
-  { id: "e10", name: "Dip", group: "Push", mode: "bodyweight", capabilities: ["horizontal_press"] },
-  { id: "e11", name: "Push-Up", group: "Push", mode: "bodyweight", capabilities: ["horizontal_press"] },
-  { id: "e12", name: "Lat Pulldown", group: "Pull", mode: "machine", capabilities: ["vertical_pull"] },
-  { id: "e13", name: "Leg Press", group: "Legs", mode: "machine", capabilities: ["squat"] },
-  { id: "e14", name: "Leg Curl", group: "Legs", mode: "machine", capabilities: ["hinge"] },
-  { id: "e15", name: "Cable Fly", group: "Push", mode: "machine", capabilities: ["horizontal_press"] },
-  { id: "e16", name: "Farmer Carry", group: "Legs", mode: "timed", capabilities: ["carry"] },
-  { id: "e17", name: "Plank", group: "Core", mode: "timed", capabilities: ["core"] },
-  { id: "e18", name: "Row Erg", group: "Conditioning", mode: "cardio", capabilities: ["row_erg"] },
-  { id: "e19", name: "Ski Erg", group: "Conditioning", mode: "cardio", capabilities: ["ski_erg"] },
-  { id: "e20", name: "Run", group: "Conditioning", mode: "cardio", capabilities: ["run"] },
-  { id: "e21", name: "Box Jump", group: "Legs", mode: "bodyweight", capabilities: ["jump", "squat"] },
-];
+export const SEED_EXERCISES = LIBRARY;
 
 export const SEED_PLANS = [
   { id: "p1", name: "Push Day", items: [
@@ -275,7 +265,12 @@ export function setLabel(set, ex, unit) {
   if (mode === "cardio") {
     const dist = set.distance || 0, secs = set.seconds || 0;
     if (dist <= 0) return mmss(secs);
-    return `${round1(dist)}mi · ${mmss(secs)} (${mmss(secs / dist)}/mi)`;
+    if (ex?.inMeters) return `${toMeters(dist)}m · ${mmss(secs)} (${mmss((secs / toMeters(dist)) * 500)}/500m)`;
+    return `${Math.round(dist * 100) / 100}mi · ${mmss(secs)} (${mmss(secs / dist)}/mi)`;
+  }
+  if (mode === "course") {
+    const w = wIn(set, unit);
+    return `${w > 0 ? `${w}${unit} · ` : ""}${set.meters || 0}m · ${mmss(set.seconds || 0)}`;
   }
   if (mode === "timed") {
     const w = wIn(set, unit);
@@ -307,6 +302,10 @@ export function setScore(set, ex, unit, bodyweight) {
     return secs > 0 ? (dist / secs) * 60 : 0; // distance per minute
   }
   if (mode === "timed") return set.seconds || 0;
+  if (mode === "course") { // speed times load: faster is better, and so is heavier
+    const secs = set.seconds || 0;
+    return secs > 0 ? ((set.meters || 0) / secs) * (wIn(set, unit) || 1) : 0;
+  }
   if (mode === "bodyweight") return epley((bodyweight || 0) + wIn(set, unit), set.reps);
   return epley(wIn(set, unit), set.reps);
 }
@@ -321,7 +320,7 @@ export const isCounted = (set) => !set?.warmup;
 const effectiveReps = (s) => (s.reps || 0) + (s.rir == null ? 0 : s.rir);
 
 export function weightedSets(workouts, ex, unit, bodyweight, sinceDays = 120) {
-  if (!ex || ex.mode === "timed" || ex.mode === "cardio") return [];
+  if (!ex || !isRepMode(ex.mode)) return [];
   const now = Date.now();
   const raw = [];
   workouts.forEach((w) =>
@@ -394,7 +393,7 @@ export function fit1RM(points) {
 
 /* the exercise's estimated 1RM right now, or null if there's nothing to go on */
 export function estimate1RM(workouts, ex, unit, bodyweight, sinceDays = 120) {
-  if (!ex || ex.mode === "timed" || ex.mode === "cardio") return null;
+  if (!ex || !isRepMode(ex.mode)) return null;
   return fit1RM(weightedSets(workouts, ex, unit, bodyweight, sinceDays));
 }
 
@@ -489,7 +488,7 @@ export function migrate(data) {
       planName: dedupePlanName(w.planName || "Freestyle"),
       sets: w.sets.map((s) => ({
         unit: unitFallback, note: "", seconds: 0, warmup: false, pain: false, pr: false,
-        scheme: "straight", distance: 0, heartRate: null,
+        scheme: "straight", distance: 0, meters: 0, heartRate: null,
         capMinutes: 0, totalReps: 0,
         intervalMinutes: 1, totalIntervals: 0, repsPerInterval: 0, missedIntervals: 0,
         ...s,
@@ -677,7 +676,7 @@ export function coachInsights(data, unit, now = new Date()) {
     const stalled = scores.slice(1).every((s) => s <= peak + 1e-9);
     if (stalled) {
       insights.push({ type: "stall", severity: "warn", exerciseId: ex.id,
-        text: `${ex.name} hasn't beaten ${round1(peak)} in ${STALL_SESSIONS} sessions.` });
+        text: `${ex.name} hasn't ${ex.mode === "course" ? "improved" : `beaten ${round1(peak)}`} in ${STALL_SESSIONS} sessions.` });
     }
   });
 
@@ -712,7 +711,7 @@ export function coachInsights(data, unit, now = new Date()) {
     const priorBest = bestScore(data.workouts, ex.id, ex, unit, bw, { before: last.date });
     if (lastBest > priorBest + 0.01) {
       insights.push({ type: "progress", severity: "good", exerciseId: ex.id,
-        text: `New best on ${ex.name}: ${round1(lastBest)}.` });
+        text: ex.mode === "course" ? `New best on ${ex.name}.` : `New best on ${ex.name}: ${round1(lastBest)}.` });
     }
   });
 
@@ -756,6 +755,10 @@ export const EQUIVALENCE_DEFAULT_COEFFICIENT = {
   e9: 1, e12: 1.3,
   e16: 1,
 };
+
+/* false when a converted load would be a guess with nothing behind it */
+export const hasEquivalence = (a, b) =>
+  EQUIVALENCE_DEFAULT_COEFFICIENT[a] != null && EQUIVALENCE_DEFAULT_COEFFICIENT[b] != null;
 
 /* the user's own ratio between two exercises' best logged scores —
    null until they've logged both, per §8.3's acceptance criteria */
@@ -801,6 +804,7 @@ export function substitutedPoints(data, exId, unit) {
       if (!subSets.length) return;
       const best = Math.max(...subSets.map((s) => setScore(s, subEx, unit, bw)));
       const conv = equivalentLoad(best, subEx.id, exId, data, unit);
+      if (conv.estimate && !hasEquivalence(subEx.id, exId)) return; // a gap is better than a made-up point
       points.push({ date: w.date, score: conv.value, estimate: conv.estimate, viaId: subEx.id, viaName: subEx.name });
     });
   });
@@ -1108,8 +1112,9 @@ export function trajectoryDivergence(workouts, exercises, exIdA, exIdB, unit, bo
    pull naturally). */
 function strengthRatioLean(data, unit, capsA, capsB, labelA, labelB) {
   const bw = currentBodyweight(data, unit);
-  const idA = capsA.map((c) => mostTrainedExercise(data.workouts, data.exercises, c)).find(Boolean);
-  const idB = capsB.map((c) => mostTrainedExercise(data.workouts, data.exercises, c)).find(Boolean);
+  const lifts = data.exercises.filter((e) => isRepMode(e.mode)); // a sled time is not a strength number
+  const idA = capsA.map((c) => mostTrainedExercise(data.workouts, lifts, c)).find(Boolean);
+  const idB = capsB.map((c) => mostTrainedExercise(data.workouts, lifts, c)).find(Boolean);
   if (!idA || !idB) return { labelA, labelB, status: "insufficient" };
   const exA = data.exercises.find((e) => e.id === idA);
   const exB = data.exercises.find((e) => e.id === idB);
@@ -1308,7 +1313,11 @@ export function goalProgressTrend(goal, data, unit) {
     if (merged.length < 2) return null;
 
     const pts = merged.map((p) => p.score);
-    return { capability: cap, exerciseId: exId, exerciseName: ex.name, trend: round1(pts[pts.length - 1] - pts[0]) };
+    const first = pts[0], last = pts[pts.length - 1];
+    if (ex.mode === "course") {
+      return first > 0 ? { capability: cap, exerciseId: exId, exerciseName: ex.name, trend: round1((last / first - 1) * 100), suffix: "%" } : null;
+    }
+    return { capability: cap, exerciseId: exId, exerciseName: ex.name, trend: round1(last - first) };
   }).filter(Boolean);
 }
 

@@ -9,8 +9,9 @@ import {
   describeCapabilities, mostTrainedExercise, topVerdict,
   needsBackupReminder, importData, generateWarmupRamp, planAllItems,
   equivalentLoad, substitutedPoints, adherence, sessionSummary,
-  weeklyCapabilityStatus,
+  weeklyCapabilityStatus, isRepMode, toMeters, toMiles, hasEquivalence,
 } from "./logic.js";
+import { MUSCLES, MUSCLE_GROUP, muscleOf, isCustom, isHyrox, raceDistance, matchesSearch } from "./library.js";
 import CoachChat from "./CoachChat.jsx";
 
 /* a small colored dot for an exercise's primary capability — the
@@ -41,6 +42,7 @@ function flashLabel(flash) {
   if (scheme === "emom") return `New best — ${round1(score)} total reps`;
   if (mode === "cardio") return `New best pace — ${round1(score)} mi/min`;
   if (mode === "timed") return `New best — ${mmss(score)}`;
+  if (mode === "course") return `New best — ${flash.label}`;
   return `New best — e1RM ${score}`;
 }
 
@@ -115,7 +117,7 @@ function BarStrip({ weight, unit }) {
    input is used (so the numeric keypad still shows on mobile); with
    it, the input is text (a number input silently drops ":" on most
    mobile keyboards, which is the bug this exists to avoid). */
-function Stepper({ label, value, onChange, step, min, suffix, display, toDraft, fromDraft }) {
+function Stepper({ label, value, onChange, step, min, suffix, display, toDraft, fromDraft, round = round1 }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
   const ref = useRef(null);
@@ -124,7 +126,7 @@ function Stepper({ label, value, onChange, step, min, suffix, display, toDraft, 
 
   const commit = () => {
     const n = (fromDraft || parseFloat)(draft);
-    if (!isNaN(n) && n >= min) onChange(round1(n));
+    if (!isNaN(n) && n >= min) onChange(round(n));
     setEditing(false);
   };
 
@@ -132,7 +134,7 @@ function Stepper({ label, value, onChange, step, min, suffix, display, toDraft, 
     <div className="stepper">
       <div className="stepper__label">{label}</div>
       <div className="stepper__row">
-        <button className="stepper__btn" onClick={() => onChange(Math.max(min, round1(value - step)))} aria-label={`decrease ${label}`}>−</button>
+        <button className="stepper__btn" onClick={() => onChange(Math.max(min, round(value - step)))} aria-label={`decrease ${label}`}>−</button>
         {editing ? (
           <input ref={ref} className="stepper__input" type={fromDraft ? "text" : "number"}
             inputMode={fromDraft ? "text" : "decimal"} value={draft}
@@ -144,10 +146,17 @@ function Stepper({ label, value, onChange, step, min, suffix, display, toDraft, 
             {suffix && !display && <span className="stepper__suffix">{suffix}</span>}
           </button>
         )}
-        <button className="stepper__btn" onClick={() => onChange(round1(value + step))} aria-label={`increase ${label}`}>+</button>
+        <button className="stepper__btn" onClick={() => onChange(round(value + step))} aria-label={`increase ${label}`}>+</button>
       </div>
     </div>
   );
+}
+
+/* distance is stored in miles; ergs and the pool are read in metres */
+function DistanceStepper({ ex, value, onChange }) {
+  return ex.inMeters
+    ? <Stepper label="Distance" value={toMeters(value)} onChange={(m) => onChange(toMiles(m))} step={100} min={0} suffix="m" round={Math.round} />
+    : <Stepper label="Distance" value={value} onChange={onChange} step={0.1} min={0} suffix="mi" round={(n) => Math.round(n * 100) / 100} />;
 }
 
 function Spark({ points, color }) {
@@ -201,58 +210,122 @@ function ProfileChart({ fit }) {
 
 /* ---------- exercise picker, reused for choose / add / swap ---------- */
 
-function Picker({ data, unit, picker, onPick, onClose, newName, setNewName, newMode, setNewMode, newCap, setNewCap, addExercise }) {
-  const [q, setQ] = useState("");
-  const list = data.exercises.filter((e) => e.name.toLowerCase().includes(q.toLowerCase()));
-  const sorted = picker.group
-    ? [...list].sort((a, b) => (b.group === picker.group) - (a.group === picker.group))
-    : list;
-
-  const title = picker.mode === "swap" ? "Swap for"
-    : picker.mode === "add" ? "Add to session"
-    : picker.mode === "planAdd" ? "Add to plan" : "Choose a lift";
-
+function Picker({ data, unit, picker, onPick, onClose, onCreate }) {
   /* §8.3 — ranked alternatives show a converted equivalent load,
      from your own history where you have it, a labeled estimate
      otherwise */
   const fromEx = picker.mode === "swap" ? data.exercises.find((e) => e.id === picker.fromExerciseId) : null;
   const fromBest = fromEx ? bestScore(data.workouts, fromEx.id, fromEx, unit, currentBodyweight(data, unit)) : 0;
 
+  const [q, setQ] = useState("");
+  const [filter, setFilter] = useState(fromEx ? muscleOf(fromEx) : "All");
+  const [equip, setEquip] = useState("");
+  const [creating, setCreating] = useState(false);
+  const [draft, setDraft] = useState({ name: "", muscle: "", mode: "machine", cap: "" });
+
+  /* the last day each exercise was logged, so what you actually do comes first */
+  const lastUsed = useMemo(() => {
+    const m = {};
+    data.workouts.forEach((w) => w.sets.forEach((s) => { if (!m[s.exerciseId] || w.date > m[s.exerciseId]) m[s.exerciseId] = w.date; }));
+    return m;
+  }, [data.workouts]);
+  const yours = (e) => !!lastUsed[e.id] || isCustom(e);
+
+  const pool = data.exercises.filter((e) => e.id !== fromEx?.id);
+  const equipment = [...new Set(pool.map((e) => e.equip).filter(Boolean))].sort();
+  const muscles = pool.some((e) => muscleOf(e) === "Other") ? [...MUSCLES, "Other"] : MUSCLES;
+  const list = pool.filter((e) =>
+    (filter === "All" || (filter === "Hyrox" ? isHyrox(e) : muscleOf(e) === filter))
+    && (!equip || e.equip === equip) && matchesSearch(e, q));
+
+  const byName = (a, b) => a.name.localeCompare(b.name);
+  const byRecent = (a, b) => (lastUsed[b.id] || "").localeCompare(lastUsed[a.id] || "") || byName(a, b);
+  const sections = filter === "Hyrox"
+    ? [["Race order", list.filter((e) => e.hyrox != null).sort((a, b) => a.hyrox - b.hyrox)],
+      ["Yours", list.filter((e) => e.hyrox == null).sort(byRecent)]]
+    : [["Yours", list.filter(yours).sort(byRecent)],
+      ...muscles.map((m) => [m, list.filter((e) => !yours(e) && muscleOf(e) === m).sort(byName)])];
+
+  const title = picker.mode === "swap" ? `Swap ${fromEx?.name || ""} for`
+    : picker.mode === "add" ? "Add to session"
+    : picker.mode === "planAdd" ? "Add to plan" : "Choose a lift";
+
+  const startCreating = () => {
+    setDraft((d) => ({ ...d, name: q.trim(), muscle: muscles.includes(filter) && filter !== "Other" ? filter : "" }));
+    setCreating(true);
+  };
+  const set = (k) => (e) => setDraft((d) => ({ ...d, [k]: e.target.value }));
+
+  if (creating) {
+    return (
+      <div className="sheet" onClick={onClose}>
+        <div className="sheet__in" onClick={(e) => e.stopPropagation()}>
+          <div className="sheet__hd">Create your own</div>
+          <div className="mkex">
+            <label>Name<input value={draft.name} onChange={set("name")} placeholder="Exercise name" /></label>
+            <label>Main muscle<select value={draft.muscle} onChange={set("muscle")}>
+              <option value="">Pick one</option>
+              {MUSCLES.map((m) => <option key={m}>{m}</option>)}
+            </select></label>
+            <label>How you log it<select value={draft.mode} onChange={set("mode")}>
+              {Object.entries(MODES).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
+            </select></label>
+            <label>Movement, for the Coach (optional)<select value={draft.cap} onChange={set("cap")}>
+              <option value="">None</option>
+              {Object.entries(CAPABILITIES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+            </select></label>
+          </div>
+          <div className="mkex__b">
+            <button onClick={() => setCreating(false)}>Back</button>
+            <button className="go" disabled={!draft.name.trim()} onClick={() => onCreate(draft)}>Add exercise</button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="sheet" onClick={onClose}>
-      <div className="sheet__in" onClick={(e) => e.stopPropagation()}>
+      <div className="sheet__in sheet__in--pick" onClick={(e) => e.stopPropagation()}>
         <div className="sheet__hd">{title}</div>
-        {picker.mode === "swap" && <div className="sheet__hint">Equipment taken? Same muscle group listed first.</div>}
-        <input className="sheet__search" placeholder="Search" value={q} onChange={(e) => setQ(e.target.value)} />
+        <div className="pickbar">
+          <input placeholder="Search" aria-label="Search exercises" value={q}
+            onChange={(e) => { setQ(e.target.value); if (e.target.value && !q) setFilter("All"); }} />
+          <select aria-label="Equipment" value={equip} onChange={(e) => setEquip(e.target.value)}>
+            <option value="">Equipment</option>
+            {equipment.map((e) => <option key={e}>{e}</option>)}
+          </select>
+        </div>
+        <div className="pickchips" role="group" aria-label="Category">
+          {["All", "Hyrox", ...muscles].map((m) => (
+            <button key={m} className={filter === m ? "on" : ""} aria-pressed={filter === m} onClick={() => setFilter(m)}>{m}</button>
+          ))}
+        </div>
         <div className="sheet__list">
-          {sorted.map((ex) => {
-            const samePattern = fromEx && ex.capabilities?.some((c) => fromEx.capabilities?.includes(c));
-            const conv = samePattern && fromBest > 0 && ex.id !== fromEx.id
-              ? equivalentLoad(fromBest, fromEx.id, ex.id, data, unit) : null;
-            return (
-              <button key={ex.id} className="sheet__i" onClick={() => onPick(ex.id)}>
-                <span className="sheet__iname"><CapDot capability={ex.capabilities?.[0]} />{ex.name}</span>
-                <span className="sheet__g">
-                  {conv ? `≈${conv.value}${unit}${conv.estimate ? " (est.)" : ""}` : `${ex.group} · ${MODES[ex.mode]?.label || ex.mode}`}
-                </span>
-              </button>
-            );
-          })}
-          {sorted.length === 0 && <div className="empty">No match. Add it below.</div>}
+          {sections.filter(([, items]) => items.length).map(([name, items]) => (
+            <section key={name} aria-label={name}>
+              <div className="picksec">{name}</div>
+              {items.map((ex) => {
+                const samePattern = fromEx && ex.capabilities?.some((c) => fromEx.capabilities?.includes(c));
+                const conv = samePattern && fromBest > 0 && isRepMode(ex.mode) && isRepMode(fromEx.mode)
+                  ? equivalentLoad(fromBest, fromEx.id, ex.id, data, unit) : null;
+                const known = conv && (!conv.estimate || hasEquivalence(fromEx.id, ex.id));
+                return (
+                  <button key={ex.id} className="sheet__i" onClick={() => onPick(ex.id)}>
+                    <span className="sheet__iname">{ex.name}</span>
+                    <span className="sheet__g">
+                      {known ? `≈${conv.value}${unit}${conv.estimate ? " (est.)" : ""}`
+                        : filter === "Hyrox" && raceDistance(ex) ? raceDistance(ex)
+                        : ex.equip || MODES[ex.mode]?.label || ex.mode}
+                    </span>
+                  </button>
+                );
+              })}
+            </section>
+          ))}
+          {list.length === 0 && <div className="empty pickempty">No match. You can create it below.</div>}
         </div>
-        <div className="sheet__add">
-          <input className="sheet__input" placeholder="New exercise" value={newName}
-            onChange={(e) => setNewName(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && addExercise()} />
-          <select className="sheet__sel" value={newMode} onChange={(e) => setNewMode(e.target.value)}>
-            {Object.entries(MODES).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
-          </select>
-          <select className="sheet__sel" value={newCap} onChange={(e) => setNewCap(e.target.value)}>
-            <option value="">no pattern</option>
-            {Object.entries(CAPABILITIES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-          </select>
-          <button className="sheet__addb" onClick={addExercise}>Add</button>
-        </div>
+        <button className="pickmake" onClick={startCreating}>+ Create your own</button>
       </div>
     </div>
   );
@@ -290,7 +363,7 @@ function VerdictCard({ verdict, onArm, canArm, trends, onRemove }) {
         <div className="verdict__trends">
           {trends.map((t) => (
             <span className={`verdict__trend ${t.trend >= 0 ? "up" : "down"}`} key={t.capability}>
-              {t.exerciseName} {t.trend >= 0 ? "+" : ""}{t.trend}
+              {t.exerciseName} {t.trend >= 0 ? "+" : ""}{t.trend}{t.suffix || ""}
             </span>
           ))}
         </div>
@@ -340,7 +413,12 @@ function GoalSheet({ data, unit, onSave, onClose }) {
         {templateId === "stronger" && (
           <select className="sheet__sel goal__liftpick" value={liftExerciseId} onChange={(e) => setLiftExerciseId(e.target.value)}>
             <option value="">Which lift? (optional, for a numeric target later)</option>
-            {data.exercises.map((ex) => <option key={ex.id} value={ex.id}>{ex.name}</option>)}
+            {[...MUSCLES, "Other"].map((m) => {
+              const lifts = data.exercises.filter((ex) => isRepMode(ex.mode) && muscleOf(ex) === m);
+              return lifts.length > 0 && (
+                <optgroup key={m} label={m}>{lifts.map((ex) => <option key={ex.id} value={ex.id}>{ex.name}</option>)}</optgroup>
+              );
+            })}
           </select>
         )}
         <input className="sheet__input goal__label" placeholder="Name this goal (optional)" value={label} onChange={(e) => setLabel_(e.target.value)} />
@@ -442,13 +520,14 @@ function EditSetSheet({ set, ex, unit, spec, onSave, onDelete, onClose }) {
   const [reps, setReps] = useState(set.reps || 0);
   const [seconds, setSeconds] = useState(set.seconds || 0);
   const [distance, setDistance] = useState(set.distance || 0);
+  const [meters, setMeters] = useState(set.meters || 0);
   const [note, setNote] = useState(set.note || "");
   const [warmup, setWarmup] = useState(!!set.warmup);
   const [pain, setPain] = useState(!!set.pain);
   const scheme = set.scheme || "straight";
   const cfg = MODES[ex.mode] || MODES.barbell;
 
-  const save = () => onSave(set.id, { weight, reps, seconds, distance, note: note.trim(), warmup, pain });
+  const save = () => onSave(set.id, { weight, reps, seconds, distance, meters, note: note.trim(), warmup, pain });
 
   return (
     <div className="sheet" onClick={onClose}>
@@ -459,13 +538,14 @@ function EditSetSheet({ set, ex, unit, spec, onSave, onDelete, onClose }) {
             AMRAP/EMOM timing isn't editable here — delete and re-log to change it. You can still edit the note or flags below.
           </div>
         ) : (
-          <div className="entry__steppers" style={{ padding: "0 18px" }}>
+          <div className={`entry__steppers ${ex.mode === "course" ? "entry__steppers--wrap" : ""}`} style={{ padding: "0 18px" }}>
             {(cfg.fields.includes("weight") || cfg.fields.includes("added")) && (
               <Stepper label={cfg.fields.includes("added") ? "Added" : "Weight"} value={weight} onChange={setWeight}
                 step={spec.step} min={0} suffix={cfg.perHand ? `${unit}/hand` : unit} />
             )}
             {cfg.fields.includes("reps") && <Stepper label="Reps" value={reps} onChange={setReps} step={1} min={0} />}
-            {cfg.fields.includes("distance") && <Stepper label="Distance" value={distance} onChange={setDistance} step={0.1} min={0} suffix="mi" />}
+            {cfg.fields.includes("distance") && <DistanceStepper ex={ex} value={distance} onChange={setDistance} />}
+            {cfg.fields.includes("meters") && <Stepper label="Distance" value={meters} onChange={setMeters} step={5} min={0} suffix="m" />}
             {cfg.fields.includes("seconds") && (
               <Stepper label="Time" value={seconds} onChange={setSeconds} step={5} min={0} display={mmss} toDraft={mmss} fromDraft={parseMMSS} />
             )}
@@ -543,6 +623,7 @@ export default function SwolleyMammoths({ host = PHONE }) {
   const [painFlag, setPainFlag] = useState(false);
   const [scheme, setScheme] = useState("straight");
   const [distance, setDistance] = useState(0);
+  const [meters, setMeters] = useState(50);
   const [heartRate, setHeartRate] = useState("");
   const [capMinutes, setCapMinutes] = useState(20);
   const [totalReps, setTotalReps] = useState(0);
@@ -551,9 +632,6 @@ export default function SwolleyMammoths({ host = PHONE }) {
   const [repsPerInterval, setRepsPerInterval] = useState(10);
   const [missedIntervals, setMissedIntervals] = useState(0);
   const [flash, setFlash] = useState(null);
-  const [newName, setNewName] = useState("");
-  const [newMode, setNewMode] = useState("barbell");
-  const [newCap, setNewCap] = useState("");
   const [goalSheet, setGoalSheet] = useState(false);
   const [armingGoalId, setArmingGoalId] = useState(null);
   const [planCritique, setPlanCritique] = useState(null);
@@ -763,6 +841,7 @@ export default function SwolleyMammoths({ host = PHONE }) {
   const openExercise = (exId, date = activeDate) => {
     const ex = exById(exId);
     setOpenExId(exId);
+    setFlash(null);
     setNote("");
     setRir(null);
     setWarmupFlag(false);
@@ -776,6 +855,7 @@ export default function SwolleyMammoths({ host = PHONE }) {
       setSeconds(src.seconds || 60);
       setScheme(src.scheme || "straight");
       setDistance(src.distance || 0);
+      setMeters(src.meters || ex?.meters || 50);
       setHeartRate(src.heartRate ?? "");
       setCapMinutes(src.capMinutes || 20);
       setTotalReps(src.totalReps || 0);
@@ -789,6 +869,7 @@ export default function SwolleyMammoths({ host = PHONE }) {
       setSeconds(60);
       setScheme("straight");
       setDistance(0);
+      setMeters(ex?.meters || 50);
       setHeartRate("");
       setCapMinutes(20);
       setTotalReps(0);
@@ -814,6 +895,8 @@ export default function SwolleyMammoths({ host = PHONE }) {
         intervalMinutes, totalIntervals, repsPerInterval, missedIntervals };
     } else if (mode === "cardio") {
       set = { ...base, weight: 0, reps: 0, distance, seconds, heartRate: heartRate === "" ? null : Number(heartRate) };
+    } else if (mode === "course") {
+      set = { ...base, weight, reps: 0, meters, seconds };
     } else if (mode === "timed") {
       set = { ...base, weight, reps: 0, seconds };
     } else {
@@ -831,7 +914,7 @@ export default function SwolleyMammoths({ host = PHONE }) {
     setNote("");
     setWarmupFlag(false);
     setPainFlag(false);
-    setFlash({ pr: isPR, score: round1(score), mode, scheme });
+    setFlash({ pr: isPR, score: round1(score), mode, scheme, label: setLabel(set, openEx, unit) });
     setTimeout(() => setFlash(null), 2600);
 
     /* §6.1 step 6 — auto-start rest after a real working set; AMRAP/EMOM
@@ -916,13 +999,12 @@ export default function SwolleyMammoths({ host = PHONE }) {
       return { ...w, queue: q };
     });
 
-  const addExercise = () => {
-    const name = newName.trim();
-    if (!name) return;
-    const ex = { id: uid(), name, group: "Custom", mode: newMode, capabilities: newCap ? [newCap] : [] };
+  const addExercise = ({ name, muscle, mode, cap }) => {
+    const ex = {
+      id: uid(), name: name.trim(), group: MUSCLE_GROUP[muscle] || "Custom", mode,
+      capabilities: cap ? [cap] : [], ...(muscle ? { muscle } : {}),
+    };
     setData((d) => ({ ...d, exercises: [...d.exercises, ex] }));
-    setNewName("");
-    setNewCap("");
     handlePick(ex.id);
   };
 
@@ -1110,9 +1192,7 @@ export default function SwolleyMammoths({ host = PHONE }) {
   const setsDone = (exId) => (session ? session.sets.filter((s) => s.exerciseId === exId && isCounted(s)).length : 0);
   const pickerEl = picker && (
     <Picker data={data} unit={unit} picker={picker} onPick={handlePick} onClose={() => setPicker(null)}
-      newName={newName} setNewName={setNewName} newMode={newMode} setNewMode={setNewMode}
-      newCap={newCap} setNewCap={setNewCap}
-      addExercise={addExercise} />
+      onCreate={addExercise} />
   );
   const armingGoal = armingGoalId ? data.goals.find((g) => g.id === armingGoalId) : null;
 
@@ -1123,7 +1203,7 @@ export default function SwolleyMammoths({ host = PHONE }) {
     const queueItem = session?.queue.find((q) => q.exerciseId === openEx.id);
     // strength-specific UI (RIR, projected 1RM, the fitted-curve section)
     // only makes sense for a straight set on a weight/rep exercise
-    const showsStrength = mode !== "timed" && mode !== "cardio" && scheme === "straight";
+    const showsStrength = isRepMode(mode) && scheme === "straight";
 
     return (
       <div className="app">
@@ -1133,7 +1213,7 @@ export default function SwolleyMammoths({ host = PHONE }) {
           <div className="hd__l">
             <div className="hd__ex">{openEx.name}</div>
             <div className="hd__date">
-              {cfg.label}{queueItem?.sets ? ` · target ${queueItem.sets}×${queueItem.reps}` : ""}
+              {openEx.equip || cfg.label}{queueItem?.sets ? ` · target ${queueItem.sets}${isRepMode(mode) ? `×${queueItem.reps}` : queueItem.sets === 1 ? " set" : " sets"}` : ""}
               {pastDate ? ` · ${prettyDate(pastDate)}` : ""}
             </div>
           </div>
@@ -1166,7 +1246,7 @@ export default function SwolleyMammoths({ host = PHONE }) {
           </div>
 
           <div className="entry">
-            {mode !== "timed" && mode !== "cardio" && (
+            {isRepMode(mode) && (
               <div className="schemepick">
                 {Object.entries(SCHEMES).map(([k, v]) => (
                   <button key={k} className={scheme === k ? "on" : ""} onClick={() => setScheme(k)}>{v.label}</button>
@@ -1197,7 +1277,7 @@ export default function SwolleyMammoths({ host = PHONE }) {
                 </div>
               </>
             ) : (
-              <div className="entry__steppers">
+              <div className={`entry__steppers ${mode === "course" ? "entry__steppers--wrap" : ""}`}>
                 {cfg.fields.includes("weight") && (
                   <Stepper label="Weight" value={weight} onChange={setWeight} step={spec.step} min={0}
                     suffix={cfg.perHand ? `${unit}/hand` : unit} />
@@ -1206,7 +1286,10 @@ export default function SwolleyMammoths({ host = PHONE }) {
                   <Stepper label="Added" value={weight} onChange={setWeight} step={spec.step} min={0} suffix={unit} />
                 )}
                 {cfg.fields.includes("distance") && (
-                  <Stepper label="Distance" value={distance} onChange={setDistance} step={0.1} min={0} suffix="mi" />
+                  <DistanceStepper ex={openEx} value={distance} onChange={setDistance} />
+                )}
+                {cfg.fields.includes("meters") && (
+                  <Stepper label="Distance" value={meters} onChange={setMeters} step={5} min={5} suffix="m" />
                 )}
                 {cfg.fields.includes("reps") && (
                   <Stepper label="Reps" value={reps} onChange={setReps} step={1} min={1} />
@@ -1296,7 +1379,7 @@ export default function SwolleyMammoths({ host = PHONE }) {
                     {s.pain && <span className="row__tag row__tag--pain" title="pain flagged">⚠</span>}
                     {beat && <span className="row__beat" title="beat last session">▲</span>}
                     <span className="row__e1">
-                      {mode === "timed" ? mmss(s.seconds) : round1(setScore(s, openEx, unit, bodyweight))}
+                      {mode === "timed" ? mmss(s.seconds) : mode === "course" ? "" : round1(setScore(s, openEx, unit, bodyweight))}
                     </span>
                     <span className="row__x" onClick={(e) => { e.stopPropagation(); deleteSet(session.id, s.id); }} aria-label="delete set">×</span>
                     {s.note && <div className="row__note">{s.note}</div>}
@@ -1312,7 +1395,7 @@ export default function SwolleyMammoths({ host = PHONE }) {
             </div>
           )}
 
-          {oneRM && mode !== "timed" && mode !== "cardio" && (
+          {oneRM && isRepMode(mode) && (
             <section className="rm">
               <div className="rm__hd">Estimated 1 rep max</div>
               <div className="rm__val">
@@ -1832,13 +1915,15 @@ export default function SwolleyMammoths({ host = PHONE }) {
                   const s = w.sets.filter((x) => x.exerciseId === ex.id && isCounted(x));
                   if (s.length) direct.push({ date: w.date, score: Math.max(...s.map((x) => setScore(x, ex, unit, bodyweight))) });
                 });
+                const course = ex.mode === "course";
                 // §8.3 — sessions where a swap substituted for this exercise still
                 // join its trend line, converted onto its scale
                 const subs = substitutedPoints(data, ex.id, unit);
                 const merged = [...direct, ...subs].sort((a, b) => (a.date < b.date ? -1 : 1));
                 if (!merged.length) return null;
                 const pts = merged.map((p) => p.score);
-                const trend = pts.length > 1 ? pts[pts.length - 1] - pts[0] : 0;
+                const change = pts.length > 1 ? pts[pts.length - 1] - pts[0] : 0;
+                const trend = course && pts[0] > 0 ? (change / pts[0]) * 100 : change;
                 const best = Math.max(...pts);
                 return (
                   <button className="lift" key={ex.id} onClick={() => { setPastDate(null); openExercise(ex.id, today); }}>
@@ -1847,12 +1932,13 @@ export default function SwolleyMammoths({ host = PHONE }) {
                       <div className="lift__meta">
                         {merged.length} session{merged.length > 1 ? "s" : ""}
                         {subs.length > 0 ? ` (${subs.length} via swap)` : ""} · best{" "}
-                        {ex.mode === "timed" ? mmss(best) : ex.mode === "cardio" ? `${round1(best)} mi/min` : `${round1(best)}${unit}`}
+                        {course ? setLabel(data.workouts.flatMap((w) => w.sets).find((x) => x.exerciseId === ex.id && isCounted(x) && setScore(x, ex, unit, bodyweight) === best) || {}, ex, unit)
+                          : ex.mode === "timed" ? mmss(best) : ex.mode === "cardio" ? `${round1(best)} mi/min` : `${round1(best)}${unit}`}
                       </div>
                     </div>
                     <div className="lift__r">
                       <Spark points={pts} color={trend >= 0 ? "#D9A521" : "#7E848E"} />
-                      <div className={`lift__d ${trend >= 0 ? "up" : "down"}`}>{trend >= 0 ? "+" : ""}{round1(trend)}</div>
+                      <div className={`lift__d ${trend >= 0 ? "up" : "down"}`}>{trend >= 0 ? "+" : ""}{round1(trend)}{course ? "%" : ""}</div>
                     </div>
                   </button>
                 );
@@ -2183,6 +2269,8 @@ const CSS = `
 .pastday input{background:var(--raised);border:1px solid var(--line);border-radius:7px;color:var(--chalk);padding:9px 10px;font-size:16px;color-scheme:dark;}
 .schemepick button.on{background:var(--gold);color:#1A1D22;border-color:var(--gold);font-weight:600;}
 .entry__steppers--sub{margin-top:10px;}
+.entry__steppers--wrap{flex-wrap:wrap;}
+.entry__steppers--wrap .stepper{flex:1 1 40%;}
 .hrfield{margin-top:10px;}
 .rir{margin-top:12px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;}
 .rir__l{font-family:var(--mono);font-size:10px;letter-spacing:.13em;text-transform:uppercase;color:var(--dim);}
@@ -2280,7 +2368,25 @@ const CSS = `
 .sheet__i{width:100%;display:flex;align-items:baseline;justify-content:space-between;gap:10px;padding:14px 18px;text-align:left;font-size:15px;border-bottom:1px solid var(--line);}
 .sheet__iname{display:flex;align-items:center;}
 .sheet__g{font-family:var(--mono);font-size:9.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--dim);flex:0 0 auto;}
-.sheet__add{display:flex;gap:6px;padding:12px 18px calc(26px + env(safe-area-inset-bottom));flex:0 0 auto;flex-wrap:wrap;}
+.sheet__in--pick{height:88%;overflow:hidden;}
+.pickbar{display:flex;gap:8px;padding:8px 18px 10px;flex:0 0 auto;}
+.pickbar input,.pickbar select,.mkex input,.mkex select{min-width:0;height:44px;background:var(--iron);border:1px solid var(--line);border-radius:8px;color:var(--chalk);padding:0 12px;font-size:16px;}
+.pickbar input{flex:1 1 55%;}
+.pickbar select{flex:1 1 45%;}
+.pickchips{display:flex;gap:7px;overflow-x:auto;padding:0 18px 12px;flex:0 0 auto;scrollbar-width:none;border-bottom:1px solid var(--line);}
+.pickchips::-webkit-scrollbar{display:none;}
+.app .pickchips button{flex:0 0 auto;min-height:38px;padding:0 14px;border:1px solid var(--line);border-radius:19px;font-size:14px;color:var(--chalk);}
+.app .pickchips button.on{background:var(--gold);border-color:var(--gold);color:var(--iron);font-weight:600;}
+.picksec{position:sticky;top:0;z-index:1;padding:12px 18px 6px;background:var(--raised);font-size:13px;font-weight:600;color:var(--gold);}
+.app .sheet__in--pick .sheet__i{align-items:center;min-height:48px;padding:10px 18px;border-bottom:1px solid var(--line);}
+.pickempty{padding:24px 18px;}
+.app .pickmake{flex:0 0 auto;padding:16px 18px calc(18px + env(safe-area-inset-bottom));border-top:1px solid var(--line);font-size:15px;font-weight:600;color:var(--gold);text-align:left;}
+.mkex{display:grid;gap:14px;padding:10px 18px 4px;}
+.mkex label{display:grid;gap:6px;font-size:14px;color:var(--chalk);}
+.mkex__b{display:flex;gap:10px;padding:18px 18px calc(24px + env(safe-area-inset-bottom));}
+.app .mkex__b button{flex:1;min-height:48px;border:1px solid var(--line);border-radius:8px;font-size:15px;font-weight:600;}
+.app .mkex__b .go{background:var(--gold);border-color:var(--gold);color:var(--iron);}
+.app .mkex__b .go:disabled{opacity:.45;}
 .sheet__input{flex:1;min-width:0;background:#1A1D22;border:1px solid var(--line);border-radius:6px;padding:11px;color:var(--chalk);font-size:14px;}
 .sheet__sel{background:#1A1D22;border:1px solid var(--line);border-radius:6px;color:var(--chalk);font-size:12px;padding:0 6px;}
 .sheet__addb{padding:11px 15px;background:var(--chalk);color:#1A1D22;border-radius:6px;font-weight:600;font-size:14px;}

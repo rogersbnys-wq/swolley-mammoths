@@ -86,6 +86,9 @@ projections, and future coaching are all queries over that table.
   asks only for the fields that apply, and barbell lifts get a plate-loading strip.
 - **Live or previous session** — Today logs either one. A previous session is saved on the
   day you pick and nothing about it is timed: no rest timer, set times or duration.
+- **Exercise library** — 179 exercises filed by main muscle and equipment, plus a Hyrox list in
+  race order. Sleds, race carries and lunges log weight, distance and time, so faster is better.
+  Lives in `src/library.js`; exercise ids there are permanent.
 - **Last time, in full** — every set from your previous session for that lift, with the best
   one highlighted and any note you left. Entry fields pre-fill with last session's load.
 - **Plans** — reusable templates with per-exercise cues and set/rep targets. Load one into

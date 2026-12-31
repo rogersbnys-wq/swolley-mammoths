@@ -12,6 +12,7 @@
    or a goal. The math stays in logic.js, so the model never has to
    count or estimate anything itself.
    ============================================================ */
+import { matchesSearch } from "./library.js";
 import {
   CAPABILITIES, todayKey, setLabel, setScore, isCounted, round1,
   estimate1RM, currentBodyweight, goalVerdict, goalProgressTrend, weeklyCapabilityStatus,
@@ -138,8 +139,8 @@ const RUN = {
     const q = String(input?.exercise || "").trim().toLowerCase();
     const logged = (e) => data.workouts.reduce((n, w) => n + w.sets.filter((s) => s.exerciseId === e.id).length, 0);
     const ex = q && (data.exercises.find((e) => e.name.toLowerCase() === q)
-      || data.exercises.filter((e) => e.name.toLowerCase().includes(q) || q.includes(e.name.toLowerCase())).sort((a, b) => logged(b) - logged(a))[0]);
-    if (!ex) return { error: "No exercise by that name.", exercises: data.exercises.map((e) => e.name) };
+      || data.exercises.filter((e) => e.name.toLowerCase().includes(q) || q.includes(e.name.toLowerCase()) || matchesSearch(e, q)).sort((a, b) => logged(b) - logged(a))[0]);
+    if (!ex) return { error: "No exercise by that name.", exercises: (data.exercises.some(logged) ? data.exercises.filter(logged) : data.exercises).map((e) => e.name) };
     const bw = currentBodyweight(data, unit);
     const sessions = data.workouts.map((w) => {
       const sets = w.sets.filter((s) => s.exerciseId === ex.id && isCounted(s));
