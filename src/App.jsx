@@ -348,6 +348,7 @@ function VerdictCard({ verdict, onArm, canArm, trends, onRemove }) {
         </span>
       </div>
       <div className="verdict__headline">{headline}</div>
+      {goal.eventDate && <div className="verdict__num">{prettyDate(goal.eventDate)} {goal.eventDate.slice(0, 4)}{goal.eventDate > todayKey() ? ` · ${Math.ceil((new Date(`${goal.eventDate}T12:00`) - Date.now()) / 604800000)} weeks to go` : ""}</div>}
       {p && p.gap != null && p.outcome == null && (
         <div className="verdict__num">
           {p.onPace
@@ -1723,7 +1724,7 @@ export default function SwolleyMammoths({ host = PHONE }) {
 
         {tab === "coach" && (
           <>
-            <CoachChat data={data} unit={unit} askWith={host.ask} />
+            <CoachChat data={data} unit={unit} askWith={host.ask} update={setData} />
             <div className="prompt">Your verdict</div>
             {(data.goals || []).length === 0 && (
               <div className="empty">No goals yet. Add one so the Coach has something to evaluate your training against.</div>
@@ -1734,6 +1735,12 @@ export default function SwolleyMammoths({ host = PHONE }) {
               ))}
             </div>
             <button className="ghost" onClick={() => setGoalSheet(true)}>+ Add a goal</button>
+            {["equipment", "avoid"].filter((k) => data.profile?.[k]).map((k) => (
+              <div className="knows" key={k}>
+                <span><strong>{k === "avoid" ? "Avoid" : "Equipment"}:</strong> {data.profile[k]}</span>
+                <button aria-label={`Remove ${k}`} onClick={() => setData((d) => ({ ...d, profile: { ...d.profile, [k]: "" } }))}>×</button>
+              </div>
+            ))}
 
             {changes.length > 0 && (
               <>
@@ -2439,6 +2446,31 @@ const CSS = `
 .gem__steps{padding-left:22px;}
 .gem__steps li{margin-bottom:8px;}
 .gem__steps a{color:var(--gold);font-weight:600;}
+.app .skill{display:flex;flex-direction:column;gap:3px;border-color:rgba(217,165,33,.45);}
+.skill span{font-size:13px;color:var(--dim);}
+.skill em{font-style:normal;font-size:11px;font-weight:600;color:#1A1D22;background:var(--gold);border-radius:4px;padding:2px 6px;margin-left:6px;}
+.skill__or{font-size:13px;color:var(--dim);margin:8px 0 2px;}
+.offer{margin:12px 0;padding:14px;border:1px solid var(--gold);border-radius:8px;}
+.offer__t{font-size:16px;font-weight:650;margin-bottom:6px;}
+.offer__h{font-weight:600;margin:10px 0 3px;}
+.offer__l{font-size:14px;line-height:1.45;margin-bottom:4px;}
+.offer__w{font-size:13px;line-height:1.45;color:var(--dim);margin-top:8px;}
+.offer__ok{margin-top:12px;font-weight:600;color:var(--gold);}
+.app .offer__b{width:100%;min-height:48px;margin-top:12px;border-radius:8px;background:var(--gold);color:#1A1D22;font-size:15px;font-weight:650;}
+.knows{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:10px;font-size:14px;line-height:1.45;overflow-wrap:anywhere;}
+.app .knows button,.app .photo__past button{min-width:44px;min-height:44px;color:var(--dim);font-size:18px;}
+.photo__range{font-size:40px;font-weight:650;}
+.photo__row{display:flex;gap:8px;}
+.photo__one{position:relative;flex:1;max-width:33%;}
+.photo__one img{display:block;width:100%;height:150px;object-fit:cover;border-radius:8px;}
+.app .photo__one button{position:absolute;top:0;right:0;width:44px;height:44px;font-size:20px;color:#fff;text-shadow:0 0 4px #000,0 0 4px #000;}
+.app .chat__form .photo__add{align-items:center;justify-content:center;min-height:48px;border:1px solid var(--gold);border-radius:8px;color:var(--gold);font-size:15px;font-weight:600;position:relative;}
+.photo__add input{position:absolute;inset:0;opacity:0;}
+.photo__add:focus-within{outline:2px solid var(--gold);outline-offset:2px;}
+.app .chat__form .photo__tick{flex-direction:row;align-items:flex-start;gap:10px;font-size:14px;line-height:1.45;color:var(--chalk);}
+.photo__tick input{width:22px;height:22px;flex:0 0 auto;accent-color:var(--gold);}
+.photo__past{font-size:14px;}
+.photo__past>div{display:flex;align-items:center;justify-content:space-between;gap:8px;}
 .gem__pain{font-size:14px;line-height:1.45;margin-bottom:12px;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--raised);}
 .app .chat__form .sheet__addb:disabled{opacity:.45;}
 .myai__starters{display:flex;flex-wrap:wrap;gap:7px;margin:10px 0;}

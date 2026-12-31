@@ -171,6 +171,23 @@ stored apart from the log, so it's never in an export.
 Google may use and review free-plan questions, so this path leaves out bodyweight, notes and
 pain flags (`hidePrivate` in `src/askAi.js`), and the app shows recent pain flags itself.
 
+#### Skills
+
+With a Gemini key, the Coach tab also offers skills (`src/skills.js`): a goal interview, a goal
+review and a workout plan. Each adds its own instructions to the playbook. A skill can offer
+goals or a plan to save. The app checks the offer, shows it, and saves only on a tap.
+
+**Photo check-in** (`src/photo.js`, `src/PhotoCheck.jsx`) gives a rough body fat range. It's
+locked until the person confirms billing is on for their key, asks for consent every time, and
+stores the range but never the photos.
+
+Ideas for the playbook came from reading other open source coach skills, reworded for this app:
+[strength-coach-skill](https://github.com/jeffery-han/strength-coach-skill),
+[fitness-skill](https://github.com/neilberget/fitness-skill),
+[physique-coach](https://github.com/saurabhbh20/physique-coach),
+[personal-trainer-skill](https://github.com/npapatheodorou/personal-trainer-skill) and
+[running-coach-skill](https://github.com/barcia/running-coach-skill). None of their text or code is used.
+
 ### Answers inside the app (optional relay)
 
 - `src/coach.js` is the harness: the rules, six read-only tools built on `logic.js`, and the

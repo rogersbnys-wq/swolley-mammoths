@@ -3,12 +3,14 @@
    Google may use and review free-plan questions, so this sends the
    private version of the log: no bodyweight, notes or pain flags. */
 import { PLAYBOOK, describeLog } from "./askAi.js";
-import { MAX_HISTORY } from "./coach.js";
+import { skillById, skillText } from "./skills.js";
 
 const KEY = "swolleymammoths:gemini";   // kept apart from the log so it's never in an export
 const API = "https://generativelanguage.googleapis.com/v1beta";
 const MAX_TRIES = 4;
+const MAX_HISTORY = 30;                  // enough for a whole interview
 const QUIET = 30000;                    // give up on a model after this long with no reply
+const QUIET_THINKING = 75000;           // longer when it was asked to think
 
 export function loadGemini() {
   try {
@@ -53,10 +55,10 @@ async function problem(res) {
 /* One request. With `onData` it reads the reply piece by piece as it's
    written. The timer restarts with every piece, so a long answer is fine
    but a silent connection isn't. */
-async function call(path, key, { body, signal, onData } = {}) {
+async function call(path, key, { body, signal, onData, quiet = QUIET } = {}) {
   const ctrl = new AbortController();
   let timer, slow = false;
-  const alive = () => { clearTimeout(timer); timer = setTimeout(() => { slow = true; ctrl.abort(); }, QUIET); };
+  const alive = () => { clearTimeout(timer); timer = setTimeout(() => { slow = true; ctrl.abort(); }, quiet); };
   const stop = () => ctrl.abort();
   signal?.addEventListener("abort", stop);
   if (signal?.aborted) stop();
@@ -104,23 +106,28 @@ const WITHHELD = `The app left out their bodyweight, their notes and any pain fl
 
 /* Left alone, Gemini can think for a long time before the first word. The
    playbook already does much of the reasoning, so ask for a little. Models
-   before 3 take a budget instead of a level. */
-const quickThinking = (model) => (/^gemini-[12](\.|-)/.test(model) ? { thinkingBudget: 512 } : { thinkingLevel: "LOW" });
+   before 3 take a budget instead of a level. A training plan gets more. */
+const thinking = (model, more) => (/^gemini-[12](\.|-)/.test(model) ? { thinkingBudget: more ? 4096 : 512 } : { thinkingLevel: more ? "MEDIUM" : "LOW" });
 
-export async function askGemini({ question, history = [], data, unit, conn, signal, onText = () => {}, now = new Date() }) {
+export async function askGemini({ question, history = [], data, unit, conn, skill, signal, onText = () => {}, now = new Date() }) {
   const past = history.slice(-MAX_HISTORY);
   while (past.length && past[0].role !== "user") past.shift();
   const body = {
-    systemInstruction: { parts: [{ text: `${PLAYBOOK}\n\n${WITHHELD}\n\n=== THEIR TRAINING LOG (Swolley Mammoths) ===\n${describeLog(data, unit, now, { hidePrivate: true })}\n=== END OF LOG ===` }] },
+    systemInstruction: { parts: [{ text: `${PLAYBOOK}\n\n${WITHHELD}${skill ? `\n\n${skillText(skill, data)}` : ""}\n\n=== THEIR TRAINING LOG (Swolley Mammoths) ===\n${describeLog(data, unit, now, { hidePrivate: true })}\n=== END OF LOG ===` }] },
     contents: [...past, { role: "user", text: question }].map((m) => ({ role: m.role === "user" ? "user" : "model", parts: [{ text: m.text }] })),
     generationConfig: { maxOutputTokens: 8192 },
   };
+  return runGemini({ body, conn, signal, onText, think: !!skillById(skill)?.think });
+}
+
+/* sends one prepared request, moving to the next model when one can't take it */
+export async function runGemini({ body, conn, signal, onText = () => {}, think = false }) {
   const attempt = async (model, quick) => {
     let text = "", finish = "", blocked = false;
-    const generationConfig = { ...body.generationConfig, ...(quick ? { thinkingConfig: quickThinking(model) } : {}) };
+    const generationConfig = { ...body.generationConfig, ...(quick ? { thinkingConfig: thinking(model, think) } : {}) };
     try {
       await call(`models/${model}:streamGenerateContent?alt=sse`, conn.key, {
-        body: { ...body, generationConfig }, signal,
+        body: { ...body, generationConfig }, signal, quiet: think ? QUIET_THINKING : QUIET,
         onData: (r) => {
           if (r.error) throw fail("Gemini is having trouble right now. Try again in a minute.", true);
           const c = r.candidates?.[0];

@@ -3,6 +3,8 @@ import { askCoach, makeSend, loadConnection, saveConnection, cleanUrl } from "./
 import { buildMessage } from "./askAi.js";
 import { askGemini, connectGemini, loadGemini, saveGemini } from "./gemini.js";
 import { daysAgo, todayKey } from "./logic.js";
+import { SKILLS, readOffer, splitReply } from "./skills.js";
+import PhotoCheck from "./PhotoCheck.jsx";
 
 const STARTERS = ["What should I focus on this week?", "Am I on track for my goal?", "Which lift has stalled?"];
 
@@ -82,6 +84,31 @@ function GeminiSheet({ conn, onSave, onClose }) {
   );
 }
 
+/* something the coach offers to save. Nothing changes until it's tapped. */
+function Offer({ offer, saved, onSave }) {
+  const { title, lines, warn, button } = offer;
+  return (
+    <div className="offer">
+      <div className="offer__t">{title}</div>
+      {lines.map((l, i) => (l.head ? <div key={i} className="offer__h">{l.head}</div> : <div key={i} className="offer__l">{l}</div>))}
+      {warn.map((w, i) => <div key={i} className="offer__w">{w}</div>)}
+      {saved ? <div className="offer__ok" role="status">{offer.saved}</div> : <button className="offer__b" onClick={onSave}>{button}</button>}
+    </div>
+  );
+}
+
+function Reply({ m, data, unit, onSave }) {
+  const { text, save, started } = splitReply(m.text);
+  const offer = m.offer || (save && onSave ? readOffer(save, data, unit) : null);
+  return (
+    <>
+      <Answer text={text} />
+      {offer ? <Offer offer={offer} saved={!!m.offer} onSave={() => onSave(offer)} />
+        : started && onSave && <div className="chat__err">The coach didn't finish that in a way the app can save. Ask it to try again.</div>}
+    </>
+  );
+}
+
 /* pain flags aren't sent to Gemini, so the app does the reminding */
 function recentPain(data, now = new Date()) {
   const from = todayKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 14));
@@ -154,15 +181,15 @@ function AskMyAi({ data, unit, onConnect, onGemini, hasGemini }) {
 const FINE = {
   host: "Runs on your Claude account and uses your plan's limits. It can only read your log.",
   relay: "Asking sends the parts of your log it needs to Anthropic.",
-  gemini: "Asking sends your goals, plans and last 8 weeks of workouts to Google's Gemini, without your bodyweight, notes or pain flags. Google may use it and people may review it, so don't type anything private.",
+  gemini: "Asking sends your goals, plans, setup and last 8 weeks of workouts to Google's Gemini, without your bodyweight, notes or pain flags. Google may use it and people may review it, so don't type anything private.",
 };
 
 /* kept while the app is open, so changing tabs doesn't lose the chat */
-let kept = [];
+let kept = [], keptSkill = "";
 
 /* `askWith` is set in the private copy, where Claude answers directly and
    there's nothing to connect */
-export default function CoachChat({ data, unit, askWith }) {
+export default function CoachChat({ data, unit, askWith, update }) {
   const [conn, setConn] = useState(() => (askWith ? null : loadConnection()));
   const [gem, setGem] = useState(() => (askWith ? null : loadGemini()));
   const [setup, setSetup] = useState("");         // "" | gemini | relay
@@ -173,28 +200,31 @@ export default function CoachChat({ data, unit, askWith }) {
   const [chat, setChat] = useState(kept);         // { role, text }
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(null);         // what it's doing right now
+  const [skill, setSkill] = useState(keptSkill);  // the skill in use, by id
+  const [photo, setPhoto] = useState(false);
   const [partial, setPartial] = useState("");     // the answer so far, while it's being written
   const [err, setErr] = useState("");
   const ctrl = useRef(null);
   const end = useRef(null);
 
   useEffect(() => () => ctrl.current?.abort(), []);
-  useEffect(() => { if (!busy) kept = chat; }, [chat, busy]);
+  useEffect(() => { if (!busy) { kept = chat; keptSkill = skill; } }, [chat, busy, skill]);
   /* only when a question goes out: following the text down the page would
      pull it away while it's being read */
   useEffect(() => { if (busy) end.current?.scrollIntoView?.({ block: "nearest" }); }, [!!busy]);
 
-  const ask = async (q) => {
+  const ask = async (q, use = skill) => {
     const question = q.trim();
     if (!question || busy) return;
     const c = (ctrl.current = new AbortController());
-    setErr(""); setDraft(""); setBusy("Thinking");
+    setErr(""); setDraft(""); setSkill(use); setBusy(use === "plan" ? "Building your plan" : "Thinking");
     setChat((h) => [...h, { role: "user", text: question }]);
     try {
-      const args = { question, history: chat, data, unit, onTool: setBusy };
+      const history = chat.map(({ role, text, offer }) => ({ role, text: offer ? `${text}\n\n(They tapped Save on this.)` : text }));
+      const args = { question, history, data, unit, onTool: setBusy };
       const { text, conn: used } = await (
         engine === "host" ? askWith({ ...args, signal: c.signal })
-          : engine === "gemini" ? askGemini({ ...args, conn: gem, signal: c.signal, onText: (t) => { if (!c.signal.aborted) setPartial(t); } })
+          : engine === "gemini" ? askGemini({ ...args, conn: gem, skill: use, signal: c.signal, onText: (t) => { if (!c.signal.aborted) setPartial(t); } })
             : askCoach({ ...args, send: makeSend(conn, c.signal) }));
       if (!c.signal.aborted) setChat((h) => [...h, { role: "assistant", text }]);
       if (used) { saveGemini(used); setGem(used); }
@@ -208,7 +238,14 @@ export default function CoachChat({ data, unit, askWith }) {
     }
   };
 
-  const done = (on) => { setSetup(""); setErr(""); setInApp(on); if (!on) setChat([]); };
+  const newChat = () => { setChat([]); setSkill(""); setErr(""); };
+  const saveOffer = (i) => (offer) => {
+    update(offer.apply);
+    setChat((h) => h.map((m, j) => (j === i ? { ...m, offer } : m)));
+  };
+  const skills = engine === "gemini" && !!update;
+  const now = partial ? splitReply(partial) : null;
+  const done = (on) => { setSetup(""); setErr(""); setInApp(on); if (!on) { setChat([]); setSkill(""); } };
   const sheet = setup === "relay" ? (
     <ConnectSheet conn={conn} onClose={() => setSetup("")} onSave={(c) => { saveConnection(c); setConn(c); done(!!c); }} />
   ) : setup === "gemini" ? (
@@ -227,20 +264,25 @@ export default function CoachChat({ data, unit, askWith }) {
       <div className="chat__hd">
         <span className="prompt">Ask the coach</span>
         <span className="chat__links">
-          {chat.length > 0 && !busy && <button onClick={() => { setChat([]); setErr(""); }}>Clear</button>}
+          {chat.length > 0 && !busy && <button onClick={newChat}>New chat</button>}
           {!askWith && <button onClick={() => setSetup(engine)}>Settings</button>}
           {!askWith && <button onClick={() => { setErr(""); setInApp(false); }}>Copy instead</button>}
         </span>
       </div>
 
           {chat.length === 0 && !busy && (
-            <div className="chat__starters">{STARTERS.map((s) => <button key={s} onClick={() => ask(s)}>{s}</button>)}</div>
+            <div className="chat__starters">
+              {skills && SKILLS.map((s) => <button key={s.id} className="skill" onClick={() => ask(s.start, s.id)}><strong>{s.name}</strong><span>{s.blurb}</span></button>)}
+              {skills && <button className="skill" onClick={() => setPhoto(true)}><strong>Photo check-in <em>Premium</em></strong><span>A rough body fat range from your photos</span></button>}
+              {skills && <div className="skill__or">Or ask a question</div>}
+              {STARTERS.filter((s) => !skills || s !== STARTERS[1]).map((s) => <button key={s} onClick={() => ask(s)}>{s}</button>)}
+            </div>
           )}
           {pain && <div className="gem__pain">{pain}</div>}
           <div aria-live="polite" aria-busy={!!busy}>
-            {chat.map((m, i) => <div key={i} className={`chat__m chat__m--${m.role}`}>{m.role === "user" ? m.text : <Answer text={m.text} />}</div>)}
-            {partial && <div className="chat__m chat__m--assistant"><Answer text={partial} /></div>}
-            {busy && <div className="chat__busy">{partial ? "Writing" : busy}...</div>}
+            {chat.map((m, i) => <div key={i} className={`chat__m chat__m--${m.role}`}>{m.role === "user" ? m.text : <Reply m={m} data={data} unit={unit} onSave={skills ? saveOffer(i) : null} />}</div>)}
+            {now?.text && <div className="chat__m chat__m--assistant"><Answer text={now.text} /></div>}
+            {busy && <div className="chat__busy">{now?.started ? "Getting it ready to save" : partial ? "Writing" : busy}...</div>}
           </div>
           {err && <div className="chat__err" role="alert">{err}</div>}
           <div ref={end} />
@@ -252,6 +294,7 @@ export default function CoachChat({ data, unit, askWith }) {
           </form>
           <div className="chat__fine">{FINE[engine]} It can be wrong, so you make the call.</div>
       {sheet}
+      {photo && gem && <PhotoCheck data={data} unit={unit} conn={gem} update={update} onClose={() => setPhoto(false)} onConn={(g) => { saveGemini(g); setGem(g); }} />}
     </section>
   );
 }

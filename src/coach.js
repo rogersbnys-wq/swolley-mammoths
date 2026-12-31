@@ -73,7 +73,7 @@ const capNames = (caps) => (caps || []).map((c) => CAPABILITIES[c] || c);
 function planOut(plan, data) {
   const item = (it) => ({
     exercise: data.exercises.find((e) => e.id === it.exerciseId)?.name || "Unknown exercise",
-    sets: it.sets, reps: it.reps, ...(it.note ? { cue: it.note } : {}),
+    sets: it.sets, reps: it.reps, ...(it.note ? { cue: it.note } : {}), ...(it.note && it.byCoach === it.note ? { from_coach: true } : {}),
   });
   return plan.days?.length
     ? { name: plan.name, days: plan.days.map((d) => ({ name: d.name, exercises: (d.items || []).map(item) })) }

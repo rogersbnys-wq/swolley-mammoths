@@ -29,15 +29,18 @@ export function describeLog(data, unit, now = new Date(), { hidePrivate = false 
 
   const goals = (get("get_goals")?.goals || []).map((g, i) => (hidePrivate && goalIsPrivate(data.goals[i])
     ? `- ${GOAL_TEMPLATES.find((t) => t.id === data.goals[i].templateId)?.label || "A personal goal"} (numbers kept private)`
-    : `- ${g.goal}: ${g.verdict}${g.pace ? ` Now ${g.pace.current}, target ${g.pace.target}, ${g.pace.weeks_left} weeks left.` : ""}${g.needs.length ? ` Needs: ${g.needs.join(", ")}.` : ""}`));
+    : `- ${g.goal}: ${g.verdict}${g.pace ? ` Now ${g.pace.current}, target ${g.pace.target}, ${g.pace.weeks_left} weeks left.` : ""}${g.needs.length ? ` Needs: ${g.needs.join(", ")}.` : ""}`)
+    + (data.goals[i].eventDate ? ` Date: ${data.goals[i].eventDate}.` : ""));
 
   const bw = currentBodyweight(data, unit);
   const about = [
     ...(bw && !hidePrivate ? [`- Bodyweight: ${bw}${unit}`] : []),
     ...(data.profile?.daysPerWeek ? [`- Wants to train ${data.profile.daysPerWeek} days a week`] : []),
+    ...(data.profile?.equipment ? [`- Equipment: ${data.profile.equipment}`] : []),
+    ...(data.profile?.avoid ? [`- Exercises to avoid: ${data.profile.avoid}`] : []),
   ];
 
-  const item = (it) => `${it.exercise} ${it.sets} × ${it.reps}${it.cue && !hidePrivate ? ` (${it.cue})` : ""}`;
+  const item = (it) => `${it.exercise} ${it.sets} × ${it.reps}${it.cue && (!hidePrivate || it.from_coach) ? ` (${it.cue})` : ""}`;
   const plans = (get("get_plans")?.plans || []).flatMap((p) => (p.days
     ? [`- ${p.name}`, ...p.days.map((d) => `  - ${d.name}: ${d.exercises.map(item).join("; ") || "empty"}`)]
     : [`- ${p.name}: ${p.exercises.map(item).join("; ") || "empty"}`]));
