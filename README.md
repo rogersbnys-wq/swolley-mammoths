@@ -161,6 +161,16 @@ Claude, ChatGPT or any other AI. No key, passcode or setup, and it works on anyo
 - `src/askAi.js` puts the question, the playbook and the last 8 weeks of training into one
   message. Nothing leaves the app until the person pastes or shares it.
 
+### Answers inside the app (free Gemini key)
+
+Tap **Get answers in the app, free** on the Coach tab and paste a key from
+[Google AI Studio](https://aistudio.google.com/apikey). `src/gemini.js` checks the key, picks a
+model it can use, and falls back to another when one is out of free allowance. The key is
+stored apart from the log, so it's never in an export.
+
+Google may use and review free-plan questions, so this path leaves out bodyweight, notes and
+pain flags (`hidePrivate` in `src/askAi.js`), and the app shows recent pain flags itself.
+
 ### Answers inside the app (optional relay)
 
 - `src/coach.js` is the harness: the rules, six read-only tools built on `logic.js`, and the

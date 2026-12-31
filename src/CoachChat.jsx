@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from "react";
 import { askCoach, makeSend, loadConnection, saveConnection, cleanUrl } from "./coach.js";
 import { buildMessage } from "./askAi.js";
+import { askGemini, connectGemini, loadGemini, saveGemini } from "./gemini.js";
+import { daysAgo, todayKey } from "./logic.js";
 
 const STARTERS = ["What should I focus on this week?", "Am I on track for my goal?", "Which lift has stalled?"];
 
@@ -9,6 +11,8 @@ function Answer({ text }) {
   const bold = (s) => s.split(/\*\*(.+?)\*\*/g).map((p, i) => (i % 2 ? <strong key={i}>{p}</strong> : p));
   return text.split("\n").filter((l) => l.trim()).map((l, i) => {
     const m = l.match(/^\s*[-*]\s+(.*)/);
+    const h = l.match(/^\s*#{1,4}\s+(.*)/);
+    if (h) return <p key={i}><strong>{h[1].replace(/\*\*/g, "")}</strong></p>;
     return m ? <div key={i} className="chat__li">{bold(m[1])}</div> : <p key={i}>{bold(l)}</p>;
   });
 }
@@ -44,6 +48,49 @@ function ConnectSheet({ conn, onSave, onClose }) {
   );
 }
 
+function GeminiSheet({ conn, onSave, onClose }) {
+  const [key, setKey] = useState("");
+  const [state, setState] = useState("");         // "" | "checking" | an error to show
+  const checking = state === "checking";
+  const save = async (e) => {
+    e.preventDefault();
+    if (checking) return;
+    setState("checking");
+    try { onSave(await connectGemini(key)); } catch (err) { setState(err.message); }
+  };
+  return (
+    <div className="sheet" onClick={onClose}>
+      <div className="sheet__in" role="dialog" aria-label="Answers in the app" onClick={(e) => e.stopPropagation()}>
+        <div className="sheet__hd">Answers in the app</div>
+        <form className="chat__form" onSubmit={save}>
+          {conn && <p className="gem__p">Your Gemini key is saved on this phone. Paste a new one to replace it.</p>}
+          <ol className="gem__steps">
+            <li><a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Open Google AI Studio</a> and sign in with Google.</li>
+            <li>Tap <strong>Create API key</strong>, then copy it. Don't turn on billing, so it stays free.</li>
+            <li>Come back and paste it here.</li>
+          </ol>
+          <label>Gemini key
+            <input className="sheet__input" type="password" value={key} onChange={(e) => { setKey(e.target.value); setState(""); }} autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} />
+          </label>
+          {state && !checking && <div className="chat__err" role="alert">{state}</div>}
+          <button className="sheet__addb" disabled={!key.trim() || checking}>{checking ? "Checking your key..." : "Save key"}</button>
+          <div className="chat__fine">On the free plan, Google may use what you ask to improve its products, and people may review it. The app sends your goals, plans and last 8 weeks of workouts. It leaves out your bodyweight, notes and pain flags. The key stays on this phone and only goes to Google.</div>
+          {conn && <button type="button" className="sheet__del" onClick={() => onSave(null)}>Remove key</button>}
+        </form>
+      </div>
+    </div>
+  );
+}
+
+/* pain flags aren't sent to Gemini, so the app does the reminding */
+function recentPain(data, now = new Date()) {
+  const from = todayKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 14));
+  const hit = data.workouts.filter((w) => w.date >= from).sort((a, b) => (a.date < b.date ? 1 : -1))
+    .flatMap((w) => w.sets.filter((s) => s.pain).map((s) => ({ date: w.date, id: s.exerciseId })))[0];
+  const name = hit && data.exercises.find((e) => e.id === hit.id)?.name;
+  return name ? `You flagged pain on ${name} (${daysAgo(hit.date, now)}). The coach isn't told, so go easy on anything it suggests for that.` : "";
+}
+
 async function copyText(text) {
   try { await navigator.clipboard.writeText(text); return true; }
   catch {
@@ -56,7 +103,7 @@ async function copyText(text) {
 }
 
 /* the default on the phone: use whichever AI account they already have */
-function AskMyAi({ data, unit, onConnect }) {
+function AskMyAi({ data, unit, onConnect, onGemini, hasGemini }) {
   const [q, setQ] = useState("");
   const [state, setState] = useState("");         // "" | copied | failed
   const [peek, setPeek] = useState(false);
@@ -74,6 +121,7 @@ function AskMyAi({ data, unit, onConnect }) {
     <section className="chat" aria-label="Ask the coach">
       <div className="chat__hd"><span className="prompt">Ask the coach</span></div>
       <p className="chat__intro">Ask about your training. The app adds your log and a coach's playbook, ready for your own Claude or ChatGPT.</p>
+      <button className="gem__cta" onClick={onGemini}>{hasGemini ? "Back to answers in the app" : "Get answers in the app, free"}</button>
       <div className="myai__starters">
         {starters.map((s) => <button key={s} className={q === s ? "on" : ""} onClick={() => edit(s)}>{s}</button>)}
       </div>
@@ -103,17 +151,25 @@ function AskMyAi({ data, unit, onConnect }) {
   );
 }
 
+const FINE = {
+  host: "Runs on your Claude account and uses your plan's limits. It can only read your log.",
+  relay: "Asking sends the parts of your log it needs to Anthropic.",
+  gemini: "Asking sends your goals, plans and last 8 weeks of workouts to Google's Gemini, without your bodyweight, notes or pain flags. Google may use it and people may review it, so don't type anything private.",
+};
+
 /* kept while the app is open, so changing tabs doesn't lose the chat */
 let kept = [];
 
 /* `askWith` is set in the private copy, where Claude answers directly and
    there's nothing to connect */
 export default function CoachChat({ data, unit, askWith }) {
-  const [conn, setConn] = useState(() => (askWith ? { builtIn: true } : loadConnection()));
-  const [setup, setSetup] = useState(false);
+  const [conn, setConn] = useState(() => (askWith ? null : loadConnection()));
+  const [gem, setGem] = useState(() => (askWith ? null : loadGemini()));
+  const [setup, setSetup] = useState("");         // "" | gemini | relay
   /* a saved relay only takes over once it has answered, so a wrong
      address can't leave someone stuck on a coach that never replies */
-  const [useRelay, setUseRelay] = useState(() => !!askWith || !!loadConnection()?.worked);
+  const [inApp, setInApp] = useState(() => !!askWith || !!gem || !!conn?.worked);
+  const engine = askWith ? "host" : gem ? "gemini" : conn ? "relay" : null;
   const [chat, setChat] = useState(kept);         // { role, text }
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(null);         // what it's doing right now
@@ -133,9 +189,13 @@ export default function CoachChat({ data, unit, askWith }) {
     setChat((h) => [...h, { role: "user", text: question }]);
     try {
       const args = { question, history: chat, data, unit, onTool: setBusy };
-      const { text } = await (askWith ? askWith({ ...args, signal: c.signal }) : askCoach({ ...args, send: makeSend(conn, c.signal) }));
+      const { text, conn: used } = await (
+        engine === "host" ? askWith({ ...args, signal: c.signal })
+          : engine === "gemini" ? askGemini({ ...args, conn: gem, signal: c.signal })
+            : askCoach({ ...args, send: makeSend(conn, c.signal) }));
       if (!c.signal.aborted) setChat((h) => [...h, { role: "assistant", text }]);
-      if (!askWith && !conn.worked) { const ok = { ...conn, worked: true }; saveConnection(ok); setConn(ok); }
+      if (used) { saveGemini(used); setGem(used); }
+      if (engine === "relay" && !conn.worked) { const ok = { ...conn, worked: true }; saveConnection(ok); setConn(ok); }
     } catch (e) {
       /* put the question back so nothing has to be retyped */
       setChat((h) => h.slice(0, -1)); setDraft(question);
@@ -145,11 +205,19 @@ export default function CoachChat({ data, unit, askWith }) {
     }
   };
 
-  const sheet = setup && (
-    <ConnectSheet conn={conn} onClose={() => setSetup(false)}
-      onSave={(c) => { saveConnection(c); setConn(c); setUseRelay(!!c); setSetup(false); setErr(""); if (!c) setChat([]); }} />
+  const done = (on) => { setSetup(""); setErr(""); setInApp(on); if (!on) setChat([]); };
+  const sheet = setup === "relay" ? (
+    <ConnectSheet conn={conn} onClose={() => setSetup("")} onSave={(c) => { saveConnection(c); setConn(c); done(!!c); }} />
+  ) : setup === "gemini" ? (
+    <GeminiSheet conn={gem} onClose={() => setSetup("")} onSave={(g) => { saveGemini(g); setGem(g); done(!!g); }} />
+  ) : null;
+  if (!inApp || !engine) return (
+    <>
+      <AskMyAi data={data} unit={unit} hasGemini={!!gem} onConnect={() => setSetup("relay")} onGemini={() => (gem ? setInApp(true) : setSetup("gemini"))} />
+      {sheet}
+    </>
   );
-  if (!useRelay || !conn) return <><AskMyAi data={data} unit={unit} onConnect={() => setSetup(true)} />{sheet}</>;
+  const pain = engine === "gemini" ? recentPain(data) : "";
 
   return (
     <section className="chat" aria-label="Ask the coach">
@@ -157,14 +225,15 @@ export default function CoachChat({ data, unit, askWith }) {
         <span className="prompt">Ask the coach</span>
         <span className="chat__links">
           {chat.length > 0 && !busy && <button onClick={() => { setChat([]); setErr(""); }}>Clear</button>}
-          {!askWith && <button onClick={() => setSetup(true)}>Settings</button>}
-          {!askWith && <button onClick={() => { setErr(""); setUseRelay(false); }}>Use my AI</button>}
+          {!askWith && <button onClick={() => setSetup(engine)}>Settings</button>}
+          {!askWith && <button onClick={() => { setErr(""); setInApp(false); }}>Copy instead</button>}
         </span>
       </div>
 
           {chat.length === 0 && !busy && (
             <div className="chat__starters">{STARTERS.map((s) => <button key={s} onClick={() => ask(s)}>{s}</button>)}</div>
           )}
+          {pain && <div className="gem__pain">{pain}</div>}
           <div aria-live="polite">
             {chat.map((m, i) => <div key={i} className={`chat__m chat__m--${m.role}`}>{m.role === "user" ? m.text : <Answer text={m.text} />}</div>)}
             {busy && <div className="chat__busy">{busy}...</div>}
@@ -177,7 +246,7 @@ export default function CoachChat({ data, unit, askWith }) {
               ? <button type="button" className="sheet__addb" onClick={() => ctrl.current?.abort()}>Stop</button>
               : <button className="sheet__addb" disabled={!draft.trim()}>Ask</button>}
           </form>
-          <div className="chat__fine">{askWith ? "Runs on your Claude account and uses your plan's limits. It can only read your log." : "Asking sends the parts of your log it needs to Anthropic."} It can be wrong, so you make the call.</div>
+          <div className="chat__fine">{FINE[engine]} It can be wrong, so you make the call.</div>
       {sheet}
     </section>
   );

@@ -2433,6 +2433,13 @@ const CSS = `
 .chat__row .sheet__input{font-size:16px;}
 .chat__row .sheet__addb,.chat__form .sheet__addb{background:var(--chalk);color:#1A1D22;}
 .chat .chat__row .sheet__addb:disabled{opacity:.45;}
+.app .gem__cta{width:100%;min-height:48px;margin:8px 0 4px;border:1px solid var(--gold);border-radius:8px;color:var(--gold);font-size:15px;font-weight:600;}
+.gem__p,.gem__steps{margin:0;font-size:15px;line-height:1.5;}
+.gem__steps{padding-left:22px;}
+.gem__steps li{margin-bottom:8px;}
+.gem__steps a{color:var(--gold);font-weight:600;}
+.gem__pain{font-size:14px;line-height:1.45;margin-bottom:12px;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--raised);}
+.app .chat__form .sheet__addb:disabled{opacity:.45;}
 .myai__starters{display:flex;flex-wrap:wrap;gap:7px;margin:10px 0;}
 .app .myai__starters button{padding:10px 13px;border:1px solid var(--line);border-radius:19px;font-size:14px;text-align:left;background:var(--raised);}
 .app .myai__starters button.on{border-color:var(--gold);color:var(--gold);}

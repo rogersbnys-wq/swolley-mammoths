@@ -4,14 +4,17 @@
    installed as a Claude skill, so the two can't drift apart. */
 import playbookFile from "../skills/swolley-coach/SKILL.md?raw";
 import { runTool } from "./coach.js";
-import { todayKey, daysAgo, setLabel, currentBodyweight } from "./logic.js";
+import { GOAL_TEMPLATES, todayKey, daysAgo, setLabel, currentBodyweight } from "./logic.js";
 
 export const PLAYBOOK = playbookFile.replace(/^---[\s\S]*?\n---\s*/, "").trim();
 
 const WEEKS = 8;
 const MAX_LOG = 30000; // characters, so it still pastes comfortably
 
-export function describeLog(data, unit, now = new Date()) {
+/* hidePrivate leaves out bodyweight, notes and pain flags, along with any
+   number bodyweight could be worked out from: weight-goal targets, and
+   estimated maxes for lifts done with bodyweight. */
+export function describeLog(data, unit, now = new Date(), { hidePrivate = false } = {}) {
   const get = (name, input) => {
     const out = runTool(name, input || {}, data, unit, now);
     return out.is_error ? null : JSON.parse(out.content);
@@ -21,16 +24,20 @@ export function describeLog(data, unit, now = new Date()) {
   const section = (title, lines) => (lines.length ? `## ${title}\n${lines.join("\n")}` : "");
   const quote = (s) => `"${s.replace(/\s+/g, " ").trim()}"`;
 
-  const goals = (get("get_goals")?.goals || []).map((g) =>
-    `- ${g.goal}: ${g.verdict}${g.pace ? ` Now ${g.pace.current}, target ${g.pace.target}, ${g.pace.weeks_left} weeks left.` : ""}${g.needs.length ? ` Needs: ${g.needs.join(", ")}.` : ""}`);
+  const usesBodyweight = (id) => data.exercises.find((e) => e.id === id)?.mode === "bodyweight";
+  const goalIsPrivate = (g) => g.templateId === "leanout" || g.target?.kind === "bodyweight" || usesBodyweight(g.target?.exerciseId);
+
+  const goals = (get("get_goals")?.goals || []).map((g, i) => (hidePrivate && goalIsPrivate(data.goals[i])
+    ? `- ${GOAL_TEMPLATES.find((t) => t.id === data.goals[i].templateId)?.label || "A personal goal"} (numbers kept private)`
+    : `- ${g.goal}: ${g.verdict}${g.pace ? ` Now ${g.pace.current}, target ${g.pace.target}, ${g.pace.weeks_left} weeks left.` : ""}${g.needs.length ? ` Needs: ${g.needs.join(", ")}.` : ""}`));
 
   const bw = currentBodyweight(data, unit);
   const about = [
-    ...(bw ? [`- Bodyweight: ${bw}${unit}`] : []),
+    ...(bw && !hidePrivate ? [`- Bodyweight: ${bw}${unit}`] : []),
     ...(data.profile?.daysPerWeek ? [`- Wants to train ${data.profile.daysPerWeek} days a week`] : []),
   ];
 
-  const item = (it) => `${it.exercise} ${it.sets} × ${it.reps}${it.cue ? ` (${it.cue})` : ""}`;
+  const item = (it) => `${it.exercise} ${it.sets} × ${it.reps}${it.cue && !hidePrivate ? ` (${it.cue})` : ""}`;
   const plans = (get("get_plans")?.plans || []).flatMap((p) => (p.days
     ? [`- ${p.name}`, ...p.days.map((d) => `  - ${d.name}: ${d.exercises.map(item).join("; ") || "empty"}`)]
     : [`- ${p.name}: ${p.exercises.map(item).join("; ") || "empty"}`]));
@@ -41,16 +48,20 @@ export function describeLog(data, unit, now = new Date()) {
   const lifts = [...new Set(recent.flatMap((w) => w.sets.map((s) => s.exerciseId)))].map((id) => {
     const l = get("get_lift", { exercise: nameOf(id) });
     if (!l?.sessions?.length) return null;
-    const m = l.estimated_1rm;
+    const m = hidePrivate && usesBodyweight(id) ? null : l.estimated_1rm;
     const best = l.sessions.slice(0, 6).map((s) => `${s.date} ${s.best_set}`).join("; ");
     return `- ${l.exercise} (${l.total_sessions} session${l.total_sessions === 1 ? "" : "s"})${m ? `, estimated 1RM ${m.estimate}${unit} (${m.low} to ${m.high})` : ""}. Best set each time: ${best}`;
   }).filter(Boolean);
 
-  const noticed = (get("get_balance")?.notices || []).map((n) => `- ${n.text}`);
+  const noticed = (get("get_balance")?.notices || [])
+    .filter((n) => !(hidePrivate && n.type === "pain"))
+    .map((n) => (hidePrivate && usesBodyweight(n.exerciseId)
+      ? `- ${n.type === "progress" ? "New best on" : "No recent progress on"} ${nameOf(n.exerciseId)}.`
+      : `- ${n.text}`));
 
   const setText = (s) => {
     const ex = data.exercises.find((e) => e.id === s.exerciseId);
-    const tags = [s.warmup && "warmup", s.rir != null && `${s.rir === 4 ? "4+" : s.rir} left`, s.pain && "PAIN", s.note && quote(s.note)].filter(Boolean);
+    const tags = [s.warmup && "warmup", s.rir != null && `${s.rir === 4 ? "4+" : s.rir} left`, !hidePrivate && s.pain && "PAIN", !hidePrivate && s.note && quote(s.note)].filter(Boolean);
     return `${setLabel(s, ex, unit)}${tags.length ? ` [${tags.join(", ")}]` : ""}`;
   };
   const workouts = recent.map((w) => {

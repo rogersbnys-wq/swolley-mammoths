@@ -673,7 +673,8 @@ export function coachInsights(data, unit, now = new Date()) {
       Math.max(...w.sets.filter((s) => s.exerciseId === ex.id && isCounted(s)).map((s) => setScore(s, ex, unit, bw)))
     );
     const peak = scores[0];
-    const stalled = scores.slice(1).every((s) => s <= peak + 1e-9);
+    /* a peak of 0 means there is nothing to compare, e.g. pull-ups with no bodyweight entered */
+    const stalled = peak > 0 && scores.slice(1).every((s) => s <= peak + 1e-9);
     if (stalled) {
       insights.push({ type: "stall", severity: "warn", exerciseId: ex.id,
         text: `${ex.name} hasn't ${ex.mode === "course" ? "improved" : `beaten ${round1(peak)}`} in ${STALL_SESSIONS} sessions.` });
