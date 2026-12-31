@@ -22,7 +22,14 @@ const DATA = () => migrate({
   ] })),
 });
 const reply = (status, json) => ({ ok: status < 400, status, json: async () => json });
-const answer = (text, more = {}) => reply(200, { candidates: [{ content: { parts: [{ text: "hidden", thought: true }, { text }] }, finishReason: "STOP", ...more }] });
+/* a streamed reply, cut at awkward places on purpose */
+const stream = (events, cut = 17) => {
+  const bytes = new TextEncoder().encode(events.map((e) => `data: ${JSON.stringify(e)}\r\n\r\n`).join(""));
+  let at = 0;
+  return { ok: true, status: 200, body: { getReader: () => ({ read: async () => (at >= bytes.length ? { done: true } : { done: false, value: bytes.slice(at, (at += cut)) }) }) } };
+};
+const chunk = (text, more = {}) => ({ candidates: [{ content: { parts: [{ text }] }, ...more }] });
+const answer = (...texts) => stream([{ candidates: [{ content: { parts: [{ text: "hidden", thought: true }] } }] }, ...texts.map((t) => chunk(t)), chunk("", { finishReason: "STOP" })]);
 const model = (id, how = "generateContent") => ({ name: `models/${id}`, supportedGenerationMethods: [how] });
 
 describe("what Gemini is sent", () => {
@@ -42,7 +49,7 @@ describe("what Gemini is sent", () => {
     const r = await askGemini({ question: "What now?", history: [{ role: "user", text: "a" }, { role: "assistant", text: "b" }], data: DATA(), unit: "lb", conn: { key: KEY, models: ["m1"] } });
     const [url, req] = f.mock.calls[0];
     expect(r.text).toBe("Do rows.");
-    expect(url).toBe("https://generativelanguage.googleapis.com/v1beta/models/m1:generateContent");
+    expect(url).toBe("https://generativelanguage.googleapis.com/v1beta/models/m1:streamGenerateContent?alt=sse");
     expect(req.headers["x-goog-api-key"]).toBe(KEY);
     expect(url + req.body).not.toContain(KEY);
     expect(req.body).not.toMatch(/183\.7|SECRET/);
@@ -68,6 +75,36 @@ describe("choosing and falling back between models", () => {
     vi.stubGlobal("fetch", f);
     await expect(askGemini({ question: "q", data: DATA(), unit: "lb", conn: { key: KEY, models: ["a", "b"] } })).rejects.toThrow(/didn't accept that key/);
     expect(f).toHaveBeenCalledTimes(1);
+  });
+  it("hands over the answer as it's written, accents and all", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(answer("Row ", "3 × 8, ", "café.")));
+    const seen = [];
+    const r = await askGemini({ question: "q", data: DATA(), unit: "lb", conn: { key: KEY, models: ["a"] }, onText: (t) => seen.push(t) });
+    expect(seen).toEqual(["Row ", "Row 3 × 8, ", "Row 3 × 8, café."]);
+    expect(r.text).toBe("Row 3 × 8, café.");
+  });
+  it("asks for quick thinking, and remembers a model that refuses it", async () => {
+    const f = vi.fn().mockResolvedValueOnce(reply(400, { error: { status: "INVALID_ARGUMENT", message: "thinking" } })).mockImplementation(async () => answer("ok"));
+    vi.stubGlobal("fetch", f);
+    const sent = (i) => JSON.parse(f.mock.calls[i][1].body).generationConfig.thinkingConfig;
+    const args = { question: "q", data: DATA(), unit: "lb" };
+    const r = await askGemini({ ...args, conn: { key: KEY, models: ["gemini-3.8-flash"] } });
+    expect(sent(0)).toEqual({ thinkingLevel: "LOW" });
+    expect(sent(1)).toBeUndefined();
+    await askGemini({ ...args, conn: r.conn });
+    expect(f).toHaveBeenCalledTimes(3);
+    expect(sent(2)).toBeUndefined();
+  });
+  it("moves on from a model that goes quiet", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.stubGlobal("fetch", vi.fn()
+        .mockImplementationOnce((_, { signal }) => new Promise((_, no) => signal.addEventListener("abort", () => no(new Error("aborted")))))
+        .mockResolvedValueOnce(answer("ok")));
+      const p = askGemini({ question: "q", data: DATA(), unit: "lb", conn: { key: KEY, models: ["a", "b"] } });
+      await vi.advanceTimersByTimeAsync(30001);
+      expect((await p).conn.models[0]).toBe("b");
+    } finally { vi.useRealTimers(); }
   });
   it("rejects a half-pasted key without contacting Google", async () => {
     const f = vi.fn(); vi.stubGlobal("fetch", f);

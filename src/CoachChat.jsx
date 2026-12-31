@@ -173,13 +173,16 @@ export default function CoachChat({ data, unit, askWith }) {
   const [chat, setChat] = useState(kept);         // { role, text }
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(null);         // what it's doing right now
+  const [partial, setPartial] = useState("");     // the answer so far, while it's being written
   const [err, setErr] = useState("");
   const ctrl = useRef(null);
   const end = useRef(null);
 
   useEffect(() => () => ctrl.current?.abort(), []);
   useEffect(() => { if (!busy) kept = chat; }, [chat, busy]);
-  useEffect(() => { if (chat.length || busy) end.current?.scrollIntoView?.({ block: "nearest" }); }, [chat, busy]);
+  /* only when a question goes out: following the text down the page would
+     pull it away while it's being read */
+  useEffect(() => { if (busy) end.current?.scrollIntoView?.({ block: "nearest" }); }, [!!busy]);
 
   const ask = async (q) => {
     const question = q.trim();
@@ -191,7 +194,7 @@ export default function CoachChat({ data, unit, askWith }) {
       const args = { question, history: chat, data, unit, onTool: setBusy };
       const { text, conn: used } = await (
         engine === "host" ? askWith({ ...args, signal: c.signal })
-          : engine === "gemini" ? askGemini({ ...args, conn: gem, signal: c.signal })
+          : engine === "gemini" ? askGemini({ ...args, conn: gem, signal: c.signal, onText: (t) => { if (!c.signal.aborted) setPartial(t); } })
             : askCoach({ ...args, send: makeSend(conn, c.signal) }));
       if (!c.signal.aborted) setChat((h) => [...h, { role: "assistant", text }]);
       if (used) { saveGemini(used); setGem(used); }
@@ -201,7 +204,7 @@ export default function CoachChat({ data, unit, askWith }) {
       setChat((h) => h.slice(0, -1)); setDraft(question);
       if (!c.signal.aborted) setErr(e.message);
     } finally {
-      setBusy(null);
+      setBusy(null); setPartial("");
     }
   };
 
@@ -234,9 +237,10 @@ export default function CoachChat({ data, unit, askWith }) {
             <div className="chat__starters">{STARTERS.map((s) => <button key={s} onClick={() => ask(s)}>{s}</button>)}</div>
           )}
           {pain && <div className="gem__pain">{pain}</div>}
-          <div aria-live="polite">
+          <div aria-live="polite" aria-busy={!!busy}>
             {chat.map((m, i) => <div key={i} className={`chat__m chat__m--${m.role}`}>{m.role === "user" ? m.text : <Answer text={m.text} />}</div>)}
-            {busy && <div className="chat__busy">{busy}...</div>}
+            {partial && <div className="chat__m chat__m--assistant"><Answer text={partial} /></div>}
+            {busy && <div className="chat__busy">{partial ? "Writing" : busy}...</div>}
           </div>
           {err && <div className="chat__err" role="alert">{err}</div>}
           <div ref={end} />

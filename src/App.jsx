@@ -2218,8 +2218,9 @@ const CSS = `
 .proj b{color:var(--chalk);font-size:15px;font-weight:500;}
 .proj__best{margin-left:auto;color:var(--gold);}
 
-.log{width:100%;margin-top:12px;padding:17px;background:var(--chalk);color:#1A1D22;border-radius:8px;font-size:15px;font-weight:650;transition:transform 90ms;}
-.finishsession{background:var(--gold);margin-top:20px;}
+/* .app in front so the plain-button reset above doesn't strip the color */
+.app .log{width:100%;margin-top:12px;padding:17px;background:var(--chalk);color:#1A1D22;border-radius:8px;font-size:15px;font-weight:650;transition:transform 90ms;}
+.app .finishsession{background:var(--gold);margin-top:20px;}
 
 .summarygrid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:8px;}
 .summarystat{background:var(--raised);border:1px solid var(--line);border-radius:10px;padding:16px;display:flex;flex-direction:column;gap:4px;}
@@ -2227,7 +2228,7 @@ const CSS = `
 .summarystat__n--gold{color:var(--gold);}
 .summarystat__l{font-family:var(--mono);font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:var(--dim);}
 .summarycoach{margin-top:22px;}
-.log:active{transform:scale(.985);}
+.app .log:active{transform:scale(.985);}
 
 .flash{margin-top:10px;padding:10px 14px;border-radius:6px;font-family:var(--mono);font-size:11.5px;background:#2C313A;color:var(--dim);animation:rise 240ms ease-out both;}
 .flash--pr{background:var(--gold);color:#1A1D22;font-weight:600;}
