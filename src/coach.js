@@ -91,7 +91,7 @@ const RUN = {
           goal: g.label, status: v.status, verdict: v.headline,
           needs: capNames(g.capabilities), missing_from_plans: capNames(v.coverage?.missing),
           ...(p ? { pace: { current: round1(p.current), target: round1(p.targetValue), weeks_left: round1(p.weeksLeft || 0), on_pace: p.onPace, result: p.outcome } } : {}),
-          change_since_first_session: goalProgressTrend(g, data, unit).map((t) => ({ pattern: CAPABILITIES[t.capability] || t.capability, exercise: t.exerciseName, change: t.trend })),
+          change_since_first_session: goalProgressTrend(g, data, unit).map((t) => ({ pattern: CAPABILITIES[t.capability] || t.capability, exercise: t.exerciseName, change: t.suffix ? `${t.trend}${t.suffix}` : t.trend })),
         };
       }),
     };

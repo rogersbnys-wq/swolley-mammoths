@@ -150,9 +150,18 @@ main suite. `src/App.test.jsx` adds a handful of render-level smoke tests on top
 
 ---
 
-## The AI coach (optional)
+## The AI coach
 
-On the Coach tab you can ask questions about your own training. It's off until you connect it.
+On the Coach tab you type a question and tap **Copy question and log**, then paste it into
+Claude, ChatGPT or any other AI. No key, passcode or setup, and it works on anyone's account.
+
+- `skills/swolley-coach/SKILL.md` is the coach's playbook: how to read the log, judge
+  progress, handle Hyrox and pain, and shape an answer. Edit it to change how the coach
+  behaves. The same file can be installed as a Claude skill.
+- `src/askAi.js` puts the question, the playbook and the last 8 weeks of training into one
+  message. Nothing leaves the app until the person pastes or shares it.
+
+### Answers inside the app (optional relay)
 
 - `src/coach.js` is the harness: the rules, six read-only tools built on `logic.js`, and the
   loop that lets the model look things up before it answers. It can't change your data.

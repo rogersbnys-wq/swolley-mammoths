@@ -2433,6 +2433,19 @@ const CSS = `
 .chat__row .sheet__input{font-size:16px;}
 .chat__row .sheet__addb,.chat__form .sheet__addb{background:var(--chalk);color:#1A1D22;}
 .chat .chat__row .sheet__addb:disabled{opacity:.45;}
+.myai__starters{display:flex;flex-wrap:wrap;gap:7px;margin:10px 0;}
+.app .myai__starters button{padding:10px 13px;border:1px solid var(--line);border-radius:19px;font-size:14px;text-align:left;background:var(--raised);}
+.app .myai__starters button.on{border-color:var(--gold);color:var(--gold);}
+.myai__q,.myai__peek{display:block;width:100%;background:var(--iron);border:1px solid var(--line);border-radius:8px;color:var(--chalk);padding:12px;font-family:var(--sans);font-size:16px;line-height:1.45;resize:vertical;}
+.myai__q:focus-visible,.myai__peek:focus-visible,.myai__open a:focus-visible{outline:2px solid var(--gold);outline-offset:2px;}
+.myai__peek{margin-top:8px;font-size:13px;}
+.app .myai__go{width:100%;min-height:50px;margin-top:10px;border-radius:8px;background:var(--gold);color:var(--iron);font-size:16px;font-weight:650;}
+.app .myai__go:disabled{opacity:.45;}
+.myai__next p{font-size:15px;line-height:1.45;margin:14px 0 10px;}
+.myai__open{display:flex;gap:10px;}
+.myai__open a{flex:1;min-height:48px;display:flex;align-items:center;justify-content:center;border:1px solid var(--gold);border-radius:8px;color:var(--gold);font-size:15px;font-weight:600;text-decoration:none;}
+.myai__links{display:flex;flex-wrap:wrap;gap:4px 18px;margin-top:8px;}
+.app .myai__links button{min-height:40px;font-size:14px;color:var(--dim);text-decoration:underline;text-underline-offset:3px;}
 .chat__fine{font-size:12px;line-height:1.45;color:var(--dim);margin-top:9px;}
 .chat__form{padding:14px 18px calc(26px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:12px;overflow-y:auto;}
 .chat__form label{display:flex;flex-direction:column;gap:6px;font-size:13px;color:var(--dim);}
