@@ -3,7 +3,7 @@
    Google may use and review free-plan questions, so this sends the
    private version of the log: no bodyweight, notes or pain flags. */
 import { PLAYBOOK, describeLog } from "./askAi.js";
-import { skillById, skillText } from "./skills.js";
+import { skillById, skillText, turnNotes } from "./skills.js";
 
 const KEY = "swolleymammoths:gemini";   // kept apart from the log so it's never in an export
 const API = "https://generativelanguage.googleapis.com/v1beta";
@@ -112,8 +112,9 @@ const thinking = (model, more) => (/^gemini-[12](\.|-)/.test(model) ? { thinking
 export async function askGemini({ question, history = [], data, unit, conn, skill, signal, onText = () => {}, now = new Date() }) {
   const past = history.slice(-MAX_HISTORY);
   while (past.length && past[0].role !== "user") past.shift();
+  const notes = turnNotes(skill, question, past);
   const body = {
-    systemInstruction: { parts: [{ text: `${PLAYBOOK}\n\n${WITHHELD}${skill ? `\n\n${skillText(skill, data)}` : ""}\n\n=== THEIR TRAINING LOG (Swolley Mammoths) ===\n${describeLog(data, unit, now, { hidePrivate: true })}\n=== END OF LOG ===` }] },
+    systemInstruction: { parts: [{ text: `${PLAYBOOK}\n\n${WITHHELD}${skill ? `\n\n${skillText(skill, data)}` : ""}\n\n=== THEIR TRAINING LOG (Swolley Mammoths) ===\n${describeLog(data, unit, now, { hidePrivate: true })}\n=== END OF LOG ===${notes ? `\n\nFOR THIS MESSAGE\n${notes}` : ""}` }] },
     contents: [...past, { role: "user", text: question }].map((m) => ({ role: m.role === "user" ? "user" : "model", parts: [{ text: m.text }] })),
     generationConfig: { maxOutputTokens: 8192 },
   };

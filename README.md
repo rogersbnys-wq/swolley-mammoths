@@ -181,6 +181,11 @@ goals or a plan to save. The app checks the offer, shows it, and saves only on a
 locked until the person confirms billing is on for their key, asks for consent every time, and
 stores the range but never the photos.
 
+**Testing the skills.** `npm run evals` plays made-up lifters (`evals/people.js`) through the
+real skill code, with Claude standing in for Gemini. Each case in `evals/cases.js` has checks in
+code plus statements a second model grades against the log. `CASES=plan RUNS=3 npm run evals`
+picks cases and repeats them. It needs the `claude` command and never touches saved data.
+
 Ideas for the playbook came from reading other open source coach skills, reworded for this app:
 [strength-coach-skill](https://github.com/jeffery-han/strength-coach-skill),
 [fitness-skill](https://github.com/neilberget/fitness-skill),

@@ -8,7 +8,8 @@
     "build": "vite build",
     "build:private": "vite build -c vite.private.config.js",
     "preview": "vite preview",
-    "test": "vitest run",
+    "test": "vitest run --exclude \"evals/**\" --exclude \"node_modules/**\"",
+    "evals": "vitest run --config evals/vitest.config.js",
     "test:watch": "vitest"
   },
   "dependencies": {

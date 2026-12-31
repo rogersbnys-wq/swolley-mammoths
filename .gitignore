@@ -4,3 +4,4 @@ dist
 *.local
 
 dist-private
+evals/results*.json

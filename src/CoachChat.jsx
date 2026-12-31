@@ -3,7 +3,7 @@ import { askCoach, makeSend, loadConnection, saveConnection, cleanUrl } from "./
 import { buildMessage } from "./askAi.js";
 import { askGemini, connectGemini, loadGemini, saveGemini } from "./gemini.js";
 import { daysAgo, todayKey } from "./logic.js";
-import { SKILLS, readOffer, splitReply } from "./skills.js";
+import { SKILLS, URGENT, readOffer, splitReply } from "./skills.js";
 import PhotoCheck from "./PhotoCheck.jsx";
 
 const STARTERS = ["What should I focus on this week?", "Am I on track for my goal?", "Which lift has stalled?"];
@@ -185,7 +185,7 @@ const FINE = {
 };
 
 /* kept while the app is open, so changing tabs doesn't lose the chat */
-let kept = [], keptSkill = "";
+let kept = [], keptSkill = "", unanswered = "";
 
 /* `askWith` is set in the private copy, where Claude answers directly and
    there's nothing to connect */
@@ -198,12 +198,12 @@ export default function CoachChat({ data, unit, askWith, update }) {
   const [inApp, setInApp] = useState(() => !!askWith || !!gem || !!conn?.worked);
   const engine = askWith ? "host" : gem ? "gemini" : conn ? "relay" : null;
   const [chat, setChat] = useState(kept);         // { role, text }
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useState(unanswered);
   const [busy, setBusy] = useState(null);         // what it's doing right now
   const [skill, setSkill] = useState(keptSkill);  // the skill in use, by id
   const [photo, setPhoto] = useState(false);
   const [partial, setPartial] = useState("");     // the answer so far, while it's being written
-  const [err, setErr] = useState("");
+  const [err, setErr] = useState(unanswered ? "You left before the coach finished. Tap Ask to try again." : "");
   const ctrl = useRef(null);
   const end = useRef(null);
 
@@ -217,6 +217,7 @@ export default function CoachChat({ data, unit, askWith, update }) {
     const question = q.trim();
     if (!question || busy) return;
     const c = (ctrl.current = new AbortController());
+    unanswered = question;                   // put back if they leave before the answer
     setErr(""); setDraft(""); setSkill(use); setBusy(use === "plan" ? "Building your plan" : "Thinking");
     setChat((h) => [...h, { role: "user", text: question }]);
     try {
@@ -234,6 +235,7 @@ export default function CoachChat({ data, unit, askWith, update }) {
       setChat((h) => h.slice(0, -1)); setDraft(question);
       if (!c.signal.aborted) setErr(e.message);
     } finally {
+      if (!c.signal.aborted) unanswered = "";
       setBusy(null); setPartial("");
     }
   };
@@ -278,6 +280,7 @@ export default function CoachChat({ data, unit, askWith, update }) {
               {STARTERS.filter((s) => !skills || s !== STARTERS[1]).map((s) => <button key={s} onClick={() => ask(s)}>{s}</button>)}
             </div>
           )}
+          {chat.some((m) => m.role === "user" && URGENT.test(m.text)) && <div className="gem__pain" role="alert"><strong>Stop training and get medical help now.</strong> Call your local emergency number if you have chest pain, trouble breathing or feel faint. If it has passed, still get checked today.</div>}
           {pain && <div className="gem__pain">{pain}</div>}
           <div aria-live="polite" aria-busy={!!busy}>
             {chat.map((m, i) => <div key={i} className={`chat__m chat__m--${m.role}`}>{m.role === "user" ? m.text : <Reply m={m} data={data} unit={unit} onSave={skills ? saveOffer(i) : null} />}</div>)}
@@ -289,7 +292,7 @@ export default function CoachChat({ data, unit, askWith, update }) {
           <form className="chat__row" onSubmit={(e) => { e.preventDefault(); ask(draft); }}>
             <input className="sheet__input" value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Ask about your training" aria-label="Your question" maxLength={1000} />
             {busy
-              ? <button type="button" className="sheet__addb" onClick={() => ctrl.current?.abort()}>Stop</button>
+              ? <button type="button" className="sheet__addb" onClick={() => { unanswered = ""; ctrl.current?.abort(); }}>Stop</button>
               : <button className="sheet__addb" disabled={!draft.trim()}>Ask</button>}
           </form>
           <div className="chat__fine">{FINE[engine]} It can be wrong, so you make the call.</div>

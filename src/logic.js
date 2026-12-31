@@ -140,6 +140,7 @@ export const PLATE_SPEC = {
 export const GOAL_TEMPLATES = [
   { id: "stronger", label: "Get stronger", capabilities: ["squat", "hinge", "horizontal_press", "horizontal_pull"], targetKind: "lift" },
   { id: "hyrox", label: "Hyrox", capabilities: ["hinge", "squat", "carry", "vertical_pull", "row_erg", "ski_erg", "run"], targetKind: "event" },
+  { id: "race", label: "Running race", capabilities: ["run"], targetKind: "event" },
   { id: "mile", label: "Faster mile", capabilities: ["run"], targetKind: "event" },
   { id: "vertical", label: "Jump higher", capabilities: ["squat", "jump"], targetKind: "event" },
   { id: "leanout", label: "Lose fat", capabilities: [], targetKind: "bodyweight" },

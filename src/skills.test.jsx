@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, cleanup, waitFor } from "@testing-library/react";
-import { SKILLS, findExercise, readOffer, skillText, splitReply } from "./skills.js";
+import { SKILLS, URGENT, findExercise, readOffer, skillText, splitReply, turnNotes } from "./skills.js";
 import { compareChecks, estimateFromPhotos, readEstimate } from "./photo.js";
 import { askGemini, loadGemini, saveGemini } from "./gemini.js";
 import { describeLog } from "./askAi.js";
@@ -50,6 +50,34 @@ describe("reading what the coach offers", () => {
     expect(again.goals.map((g) => g.label)).toEqual(["Hyrox Doubles", "Bench 225"]);
     expect(again.goals[0]).toMatchObject({ id: next.goals[0].id, eventDate: ago(-100) });
   });
+  it("keeps a goal's date when only the number changes, and tells the coach the date", () => {
+    const d = readOffer(GOALS, DATA(), "lb").apply(DATA());
+    expect(describeLog(d, "lb", now, { hidePrivate: true })).toContain(`Date: ${ago(-90)}`);
+    const o = readOffer({ type: "goals", goals: [{ template: "stronger", lift: "Bench Press", target: 205 }] }, d, "lb");
+    expect(o.lines[0]).toContain(`by ${ago(-90)}`);
+    expect(o.apply(d).goals[1].target).toMatchObject({ value: 205, deadline: ago(-90) });
+  });
+  it("keeps bodyweight out of a goal's name, and has a home for other races", () => {
+    const g = readOffer({ type: "goals", goals: [{ template: "leanout", label: "Lose fat from 210 lb" }, { template: "race", label: "Half marathon", date: ago(-80) }] }, DATA(), "lb").apply(DATA()).goals;
+    expect(g.map((x) => x.label)).toEqual(["Lose fat", "Half marathon"]);
+  });
+  it("wraps up an interview that runs long", () => {
+    const past = (n) => Array.from({ length: n }, () => [{ role: "user", text: "a" }, { role: "assistant", text: "b?" }]).flat();
+    expect(turnNotes("goal-interview", "x", past(4))).toBe("");
+    expect(turnNotes("goal-interview", "x", past(5))).toContain("message number 6");
+    expect(turnNotes("goal-interview", "x", [...past(5), { role: "assistant", text: block(GOALS) }])).toBe("");
+    expect(turnNotes("goal-review", "x", past(9))).toBe("");
+  });
+  it("keeps medical details out of what it saves", () => {
+    const p = readOffer({ type: "goals", avoid: "Deadlifts (herniated disc), overhead pressing due to shoulder surgery", goals: [{ template: "stronger", label: "Stronger after my torn ACL" }] }, DATA(), "lb").apply(DATA());
+    expect(p.profile.avoid).toBe("Deadlifts, overhead pressing");
+    expect(p.goals[0].label).toBe("Get stronger");
+    expect(turnNotes("goal-interview", "I take blood pressure medicine", [])).toContain("doctor");
+  });
+  it("spots an emergency without waiting for the coach", () => {
+    for (const s of ["I got chest pain", "nearly fainted on the rower", "my chest feels tight", "I can't breathe", "I blacked out"]) expect(URGENT.test(s)).toBe(true);
+    for (const s of ["chest press", "sore chest day", "my knee hurts", "what's my best bench"]) expect(URGENT.test(s)).toBe(false);
+  });
   it("drops bad dates, unknown goals and targets it can't track", () => {
     const o = readOffer({ type: "goals", goals: [{ template: "hyrox", date: ago(5) }, { template: "nope" }, { template: "stronger", lift: "Back Squat", target: 315, date: ago(-50) }] }, DATA(), "lb");
     const g = o.apply(DATA()).goals;
@@ -67,6 +95,8 @@ describe("reading what the coach offers", () => {
     const redo = readOffer(PLAN, next, "lb");
     expect(redo.button).toBe("Update this plan");
     expect(redo.apply(next).plans).toHaveLength(next.plans.length);
+    const cut = readOffer({ ...PLAN, days: PLAN.days.slice(0, 1) }, next, "lb");
+    expect(cut.warn.at(-1)).toBe("No longer in this plan: Bench Press.");
     const mine = DATA({ plans: [{ id: "x", name: "Hyrox base", items: [] }] });
     expect(readOffer(PLAN, mine, "lb").apply(mine).plans.map((p) => p.name)).toEqual(["Hyrox base", "Hyrox base (2)"]);
     expect(readOffer({ type: "plan", days: [{ items: [{ exercise: "zzz" }] }] }, d, "lb")).toBe(null);
@@ -79,13 +109,18 @@ describe("reading what the coach offers", () => {
 
 describe("what a skill sends", () => {
   it("adds the skill, and the exercise list only for a plan", async () => {
-    expect(skillText("plan", DATA())).toContain("Back Squat; ");
+    expect(skillText("plan", DATA())).toMatch(/\nBarbell: .*Back Squat/);
     expect(skillText("goal-review", DATA())).not.toContain("EXERCISE LIST");
     const f = vi.fn().mockResolvedValue(stream("ok")); vi.stubGlobal("fetch", f);
     await askGemini({ question: "x", data: DATA(), unit: "lb", conn: CONN, skill: "plan" });
     const body = JSON.parse(f.mock.calls[0][1].body);
     expect(JSON.stringify(body)).toContain("SKILL: WORKOUT PLAN");
     expect(body.generationConfig.thinkingConfig).toEqual({ thinkingLevel: "MEDIUM" });
+    expect(JSON.stringify(body)).not.toContain("emergency sign");
+    f.mockResolvedValue(stream("ok"));
+    await askGemini({ question: "I nearly fainted", history: [{ role: "user", text: "plan" }, { role: "assistant", text: block(PLAN) }], data: DATA(), unit: "lb", conn: CONN, skill: "plan" });
+    const sys = JSON.parse(f.mock.calls[1][1].body).systemInstruction.parts[0].text;
+    expect(sys).toContain("emergency sign"); expect(sys).toContain('named "Hyrox base"');
     vi.unstubAllGlobals();
   });
   it("keeps notes the person typed private, but not the coach's own", () => {
@@ -166,4 +201,20 @@ describe("photo check-in", () => {
     fireEvent.click(screen.getByText("Unlock photo check-ins"));
     expect(onConn).toHaveBeenCalledWith({ ...CONN, billing: true });
   });
+});
+
+it("puts the question back if you leave the tab before the answer", async () => {
+  localStorage.clear(); saveGemini(CONN);
+  vi.stubGlobal("fetch", vi.fn((_, o) => new Promise((ok, no) => o.signal.addEventListener("abort", () => no(new Error("aborted"))))));
+  render(<CoachChat data={DATA()} unit="lb" update={() => {}} />);
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "Is my bench ok?" } });
+  fireEvent.submit(screen.getByRole("textbox").closest("form"));
+  await screen.findByText(/Thinking/);
+  cleanup();
+  await waitFor(() => { cleanup(); render(<CoachChat data={DATA()} unit="lb" update={() => {}} />); expect(screen.getByRole("textbox").value).toBe("Is my bench ok?"); });
+  screen.getByText(/You left before the coach finished/);
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(stream("Yes.")));
+  fireEvent.submit(screen.getByRole("textbox").closest("form"));
+  await screen.findByText("Yes.");
+  fireEvent.click(screen.getByText("New chat")); cleanup(); vi.unstubAllGlobals();
 });

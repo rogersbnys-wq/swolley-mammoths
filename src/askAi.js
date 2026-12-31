@@ -30,7 +30,7 @@ export function describeLog(data, unit, now = new Date(), { hidePrivate = false 
   const goals = (get("get_goals")?.goals || []).map((g, i) => (hidePrivate && goalIsPrivate(data.goals[i])
     ? `- ${GOAL_TEMPLATES.find((t) => t.id === data.goals[i].templateId)?.label || "A personal goal"} (numbers kept private)`
     : `- ${g.goal}: ${g.verdict}${g.pace ? ` Now ${g.pace.current}, target ${g.pace.target}, ${g.pace.weeks_left} weeks left.` : ""}${g.needs.length ? ` Needs: ${g.needs.join(", ")}.` : ""}`)
-    + (data.goals[i].eventDate ? ` Date: ${data.goals[i].eventDate}.` : ""));
+    + (data.goals[i].eventDate || data.goals[i].target?.deadline ? ` Date: ${data.goals[i].eventDate || data.goals[i].target.deadline}.` : ""));
 
   const bw = currentBodyweight(data, unit);
   const about = [
@@ -48,12 +48,18 @@ export function describeLog(data, unit, now = new Date(), { hidePrivate = false 
   const all = data.workouts.filter((w) => w.sets.length && w.date <= todayKey(now)).sort((a, b) => (a.date < b.date ? 1 : -1));
   const recent = all.filter((w) => w.date >= from);
 
+  /* counted here, because the coach is unreliable at counting weeks */
+  const span = (id, total) => {
+    const dates = all.filter((w) => w.sets.some((s) => s.exerciseId === id && !s.warmup)).map((w) => w.date);
+    const days = dates.length > 1 ? Math.round((new Date(`${dates[0]}T12:00`) - new Date(`${dates.at(-1)}T12:00`)) / 86400000) : 0;
+    return `${total} session${total === 1 ? "" : "s"}${days ? ` over ${days} days` : ""}, last ${daysAgo(dates[0] || todayKey(now), now)}`;
+  };
   const lifts = [...new Set(recent.flatMap((w) => w.sets.map((s) => s.exerciseId)))].map((id) => {
     const l = get("get_lift", { exercise: nameOf(id) });
     if (!l?.sessions?.length) return null;
     const m = hidePrivate && usesBodyweight(id) ? null : l.estimated_1rm;
     const best = l.sessions.slice(0, 6).map((s) => `${s.date} ${s.best_set}`).join("; ");
-    return `- ${l.exercise} (${l.total_sessions} session${l.total_sessions === 1 ? "" : "s"})${m ? `, estimated 1RM ${m.estimate}${unit} (${m.low} to ${m.high})` : ""}. Best set each time: ${best}`;
+    return `- ${l.exercise} (${span(id, l.total_sessions)})${m ? `, estimated 1RM ${m.estimate}${unit} (${m.low} to ${m.high})` : ""}. Best set each time: ${best}`;
   }).filter(Boolean);
 
   const noticed = (get("get_balance")?.notices || [])
@@ -76,7 +82,7 @@ export function describeLog(data, unit, now = new Date(), { hidePrivate = false 
   const build = (n) => {
     const older = all.length - n;
     return [
-      `Exported ${todayKey(now)}. Weights are in ${unit}.`,
+      `Today is ${todayKey(now)}. Weights are in ${unit}.`,
       section("About me", about), section("Goals", goals.length ? goals : ["- None set in the app"]),
       section("Plans", plans), section("Lifts", lifts), section("What the app noticed", noticed),
       n ? `## Workouts, newest first\n${workouts.slice(0, n).join("\n")}` : "## Workouts\nNone in the last 8 weeks.",
