@@ -157,6 +157,31 @@ On the Coach tab you can ask questions about your own training. It's off until y
   are sent through your relay to Anthropic.
 - The address and passcode are stored apart from the log, so they're never in a JSON export.
 
+### The private copy (no key, no relay)
+
+`npm run build:private` builds a second, completely separate single-file app
+(`dist-private/index.html`) meant to be published as a Claude Artifact rather than hosted
+anywhere. Opened inside Claude, the coach answers directly on the viewer's own Claude
+account — there's no API key, no Cloudflare Worker, nothing to deploy. It uses Claude's
+Artifact capabilities instead:
+
+- **Storage** — `src/private/store.js` saves the log as a handful of Artifact database
+  documents (sharded by ~10-day chunks of workouts, so no single document grows unbounded),
+  with its own retry queue for a write that hasn't reached Claude yet.
+- **The coach** — `src/private/claudeCoach.js` wires the same rules and read-only tools from
+  `coach.js` to Claude's own `sample` capability, instead of the relay's `fetch`.
+- **Export** — uses the Artifact `downloads` capability instead of a browser blob download.
+
+This build and the phone build share every other file (`src/App.jsx` and everything under
+it) — `src/private/main.jsx` is the only thing that's actually different, swapping in a
+`host` object (storage, save, and the coach's `ask`) that the rest of the app is written
+against without knowing which one it's talking to.
+
+Bringing your log over the first time: export a JSON ledger from the phone app's History
+tab, then use the private copy's own "Bring your log over" prompt to import it. The two
+copies don't sync afterward — treat whichever one you're actively logging into as the one
+real copy for that stretch of time.
+
 ---
 
 ## What's next
