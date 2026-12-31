@@ -109,6 +109,8 @@ function Reply({ m, data, unit, onSave }) {
   );
 }
 
+const Urgent = () => <div className="gem__pain" role="alert"><strong>Stop training and get medical help now.</strong> Call your local emergency number if you have chest pain, trouble breathing or feel faint. If it has passed, still get checked today.</div>;
+
 /* pain flags aren't sent to Gemini, so the app does the reminding */
 function recentPain(data, now = new Date()) {
   const from = todayKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 14));
@@ -280,10 +282,9 @@ export default function CoachChat({ data, unit, askWith, update }) {
               {STARTERS.filter((s) => !skills || s !== STARTERS[1]).map((s) => <button key={s} onClick={() => ask(s)}>{s}</button>)}
             </div>
           )}
-          {chat.some((m) => m.role === "user" && URGENT.test(m.text)) && <div className="gem__pain" role="alert"><strong>Stop training and get medical help now.</strong> Call your local emergency number if you have chest pain, trouble breathing or feel faint. If it has passed, still get checked today.</div>}
           {pain && <div className="gem__pain">{pain}</div>}
           <div aria-live="polite" aria-busy={!!busy}>
-            {chat.map((m, i) => <div key={i} className={`chat__m chat__m--${m.role}`}>{m.role === "user" ? m.text : <Reply m={m} data={data} unit={unit} onSave={skills ? saveOffer(i) : null} />}</div>)}
+            {chat.map((m, i) => <React.Fragment key={i}><div className={`chat__m chat__m--${m.role}`}>{m.role === "user" ? m.text : <Reply m={m} data={data} unit={unit} onSave={skills ? saveOffer(i) : null} />}</div>{m.role === "user" && URGENT.test(m.text) && <Urgent />}</React.Fragment>)}
             {now?.text && <div className="chat__m chat__m--assistant"><Answer text={now.text} /></div>}
             {busy && <div className="chat__busy">{now?.started ? "Getting it ready to save" : partial ? "Writing" : busy}...</div>}
           </div>
