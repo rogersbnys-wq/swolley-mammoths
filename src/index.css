@@ -13,3 +13,6 @@ body {
 input, button, select, textarea {
   font-size: 16px;
 }
+
+.update{position:fixed;z-index:60;left:12px;right:12px;bottom:calc(74px + env(safe-area-inset-bottom));display:flex;align-items:center;justify-content:space-between;gap:12px;max-width:520px;margin:0 auto;padding:10px 10px 10px 16px;border:1px solid #D9A421;border-radius:10px;background:#23272F;color:#EDE8E1;font:500 15px/1.4 Inter,system-ui,sans-serif;box-shadow:0 8px 24px rgba(0,0,0,.45);}
+.update button{min-height:44px;padding:0 18px;border:0;border-radius:8px;background:#D9A421;color:#1A1D22;font:650 15px/1 Inter,system-ui,sans-serif;cursor:pointer;}
