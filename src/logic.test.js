@@ -219,6 +219,12 @@ describe("isCounted", () => {
 /* ============ 1RM engine ============ */
 
 describe("weightedSets", () => {
+  it("ages a set with no clock time by its session date, not as if it were lifted today", () => {
+    const squat = barbell("bf", "Squat");
+    const on = (n) => [{ date: todayKey(addDays(new Date(), -n)), sets: [{ exerciseId: "bf", weight: 225, reps: 5, unit: "lb", ts: null }] }];
+    expect(Math.round(weightedSets(on(60), squat, "lb", 0)[0].age)).toBeGreaterThanOrEqual(60);
+    expect(weightedSets(on(200), squat, "lb", 0)).toEqual([]);
+  });
   const ex = barbell("e1", "Bench", ["horizontal_press"]);
   it("returns nothing for timed exercises", () => {
     expect(weightedSets([], { mode: "timed" }, "lb", 0)).toEqual([]);
@@ -421,7 +427,7 @@ describe("goalCurrentValue / canArmTarget", () => {
     const ex = barbell("bench", "Bench", ["horizontal_press"]);
     const data = { exercises: [ex], workouts: [] };
     expect(canArmTarget({ templateId: "stronger", liftExerciseId: "bench" }, data, "lb")).toBe(false);
-    const dataWithHistory = { exercises: [ex], workouts: [{ date: "2026-01-01", sets: [{ exerciseId: "bench", weight: 135, reps: 5, unit: "lb" }] }] };
+    const dataWithHistory = { exercises: [ex], workouts: [{ date: todayKey(), sets: [{ exerciseId: "bench", weight: 135, reps: 5, unit: "lb" }] }] };
     expect(canArmTarget({ templateId: "stronger", liftExerciseId: "bench" }, dataWithHistory, "lb")).toBe(true);
   });
 });

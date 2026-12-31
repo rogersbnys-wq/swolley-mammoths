@@ -84,6 +84,8 @@ projections, and future coaching are all queries over that table.
 
 - **Any exercise type** — barbell, dumbbell, machine, bodyweight, timed/carry. Each mode
   asks only for the fields that apply, and barbell lifts get a plate-loading strip.
+- **Live or previous session** — Today logs either one. A previous session is saved on the
+  day you pick and nothing about it is timed: no rest timer, set times or duration.
 - **Last time, in full** — every set from your previous session for that lift, with the best
   one highlighted and any note you left. Entry fields pre-fill with last session's load.
 - **Plans** — reusable templates with per-exercise cues and set/rep targets. Load one into

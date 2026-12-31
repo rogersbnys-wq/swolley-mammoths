@@ -568,6 +568,9 @@ export default function SwolleyMammoths({ host = PHONE }) {
   const [dayPicker, setDayPicker] = useState(null); // { planId, action: "start" | "load" } | null
   const [activeDay, setActiveDay] = useState(0); // which day of a multi-day program is being edited
   const [showSummary, setShowSummary] = useState(false);
+  /* null = live session, today. A date key = filling in a previous day,
+     where nothing is timed: no rest clock, no set times, no duration. */
+  const [pastDate, setPastDate] = useState(null);
 
   /* a failed load shows an error. It must never fall through to an empty
      log, because the next save would write over the real one. */
@@ -591,6 +594,7 @@ export default function SwolleyMammoths({ host = PHONE }) {
   const unit = data?.unit || "lb";
   const spec = PLATE_SPEC[unit];
   const today = todayKey();
+  const activeDate = pastDate || today;
 
   const bodyweight = useMemo(() => (data ? currentBodyweight(data, unit) : 0), [data, unit]);
 
@@ -605,13 +609,13 @@ export default function SwolleyMammoths({ host = PHONE }) {
       .map((e) => ({ date: e.date, weight: round1(convert(e.weight, e.unit || "lb", unit)) }));
   }, [data, unit]);
   const [bwSheet, setBwSheet] = useState(false);
-  const session = useMemo(() => data?.workouts.find((w) => w.date === today) || null, [data, today]);
+  const session = useMemo(() => data?.workouts.find((w) => w.date === activeDate) || null, [data, activeDate]);
   const exById = (id) => data?.exercises.find((e) => e.id === id) || null;
   const openEx = openExId ? exById(openExId) : null;
 
-  const priorSessionFor = (exId) =>
+  const priorSessionFor = (exId, date) =>
     data.workouts
-      .filter((w) => w.date !== today && w.sets.some((s) => s.exerciseId === exId))
+      .filter((w) => w.date < date && w.sets.some((s) => s.exerciseId === exId))
       .sort((a, b) => (a.date < b.date ? 1 : -1))[0] || null;
 
   /* the whole of last session, not just the top set — scheme-matched,
@@ -621,19 +625,21 @@ export default function SwolleyMammoths({ host = PHONE }) {
     if (!openEx || !data) return null;
     const matches = (s) => s.exerciseId === openEx.id && (s.scheme || "straight") === scheme;
     const prior = data.workouts
-      .filter((w) => w.date !== today && w.sets.some(matches))
+      .filter((w) => w.date < activeDate && w.sets.some(matches))
       .sort((a, b) => (a.date < b.date ? 1 : -1))[0];
     if (!prior) return null;
     const sets = prior.sets.filter(matches);
     const best = sets.reduce((a, b) =>
       setScore(b, openEx, unit, bodyweight) > setScore(a, openEx, unit, bodyweight) ? b : a);
     return { date: prior.date, sets, best, note: sets.find((s) => s.note)?.note || "" };
-  }, [openEx, data, today, unit, bodyweight, scheme]);
+  }, [openEx, data, activeDate, unit, bodyweight, scheme]);
 
   const bestEver = useMemo(() => {
     if (!openEx || !data) return 0;
-    return bestScore(data.workouts, openEx.id, openEx, unit, bodyweight, { scheme });
-  }, [openEx, data, unit, bodyweight, scheme]);
+    // a backfilled set is judged against what came before it, not after
+    const upTo = data.workouts.filter((w) => w.date <= activeDate);
+    return bestScore(upTo, openEx.id, openEx, unit, bodyweight, { scheme });
+  }, [openEx, data, activeDate, unit, bodyweight, scheme]);
 
   const oneRM = useMemo(() => {
     if (!openEx || !data) return null;
@@ -691,7 +697,21 @@ export default function SwolleyMammoths({ host = PHONE }) {
   /* ---------- actions ---------- */
 
   const updateSession = (fn) =>
-    setData((d) => ({ ...d, workouts: d.workouts.map((w) => (w.date === today ? fn(w) : w)) }));
+    setData((d) => ({ ...d, workouts: d.workouts.map((w) => (w.date === activeDate ? fn(w) : w)) }));
+
+  /* kept in date order, so a backfilled day never sits after a later one */
+  const addWorkout = (fields) =>
+    setData((d) => ({
+      ...d,
+      workouts: [...d.workouts, { id: uid(), date: activeDate, planId: null, planName: "Freestyle", queue: [], sets: [], ...fields }]
+        .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0)),
+    }));
+
+  const pickPastDate = (value) => {
+    if (!value) return;
+    if (value < today) setPastDate(value);
+    else setDialog({ text: "Pick a day before today. For today, use Live session." });
+  };
 
   /* §8.3 — a multi-day program's `dayId` picks which day's items load;
      omitted for a plain single-day plan (or a program's only day) */
@@ -699,18 +719,14 @@ export default function SwolleyMammoths({ host = PHONE }) {
     const plan = planId ? data.plans.find((p) => p.id === planId) : null;
     const day = dayId && plan?.days?.find((d) => d.id === dayId);
     const items = day ? day.items : plan?.items || [];
-    setData((d) => ({
-      ...d,
-      workouts: [...d.workouts, {
-        id: uid(), date: today, planId: planId || null,
-        planName: plan ? (day ? `${plan.name} — ${day.name}` : plan.name) : "Freestyle",
-        queue: plan ? items.map((i) => ({ ...i, id: uid() })) : [],
-        sets: [],
-      }],
-    }));
+    addWorkout({
+      planId: planId || null,
+      planName: plan ? (day ? `${plan.name} — ${day.name}` : plan.name) : "Freestyle",
+      queue: plan ? items.map((i) => ({ ...i, id: uid() })) : [],
+    });
   };
 
-  /* append a plan's (or one day's) exercises to whatever is already in today's queue */
+  /* append a plan's (or one day's) exercises to whatever is already in the open session's queue */
   const loadPlanIntoSession = (planId, dayId) => {
     const plan = data.plans.find((p) => p.id === planId);
     if (!plan) return;
@@ -744,7 +760,7 @@ export default function SwolleyMammoths({ host = PHONE }) {
     return items.length > 3 ? `${names} +${items.length - 3}` : names;
   };
 
-  const openExercise = (exId) => {
+  const openExercise = (exId, date = activeDate) => {
     const ex = exById(exId);
     setOpenExId(exId);
     setNote("");
@@ -752,7 +768,7 @@ export default function SwolleyMammoths({ host = PHONE }) {
     setWarmupFlag(false);
     setPainFlag(false);
     setRest(null);
-    const prior = priorSessionFor(exId);
+    const prior = priorSessionFor(exId, date);
     const src = prior?.sets.filter((s) => s.exerciseId === exId).slice(-1)[0];
     if (src) {
       setWeight(wIn(src, unit));
@@ -788,7 +804,7 @@ export default function SwolleyMammoths({ host = PHONE }) {
     const mode = openEx.mode;
     const base = {
       id: uid(), exerciseId: openEx.id, unit, scheme,
-      note: note.trim(), rir, warmup: warmupFlag, pain: painFlag, ts: Date.now(),
+      note: note.trim(), rir, warmup: warmupFlag, pain: painFlag, ts: pastDate ? null : Date.now(),
     };
     let set;
     if (scheme === "amrap") {
@@ -808,12 +824,7 @@ export default function SwolleyMammoths({ host = PHONE }) {
     set = { ...set, pr: isPR };
 
     if (!session) {
-      setData((d) => ({
-        ...d,
-        workouts: [...d.workouts, {
-          id: uid(), date: today, planId: null, planName: "Freestyle", queue: [], sets: [set],
-        }],
-      }));
+      addWorkout({ sets: [set] });
     } else {
       updateSession((w) => ({ ...w, sets: [...w.sets, set] }));
     }
@@ -824,8 +835,9 @@ export default function SwolleyMammoths({ host = PHONE }) {
     setTimeout(() => setFlash(null), 2600);
 
     /* §6.1 step 6 — auto-start rest after a real working set; AMRAP/EMOM
-       carry their own timing and a warmup doesn't need a rest clock */
-    if (!warmupFlag && scheme === "straight" && mode !== "cardio") {
+       carry their own timing and a warmup doesn't need a rest clock.
+       Nor does a session that already happened. */
+    if (!pastDate && !warmupFlag && scheme === "straight" && mode !== "cardio") {
       const queueItem = session?.queue.find((q) => q.exerciseId === openEx.id);
       const restSeconds = queueItem?.rest ?? 90;
       setRest({ endAt: Date.now() + restSeconds * 1000, total: restSeconds });
@@ -886,13 +898,10 @@ export default function SwolleyMammoths({ host = PHONE }) {
     const ramp = generateWarmupRamp(weight, unit).map((step, i) => ({
       id: uid(), exerciseId: openEx.id, unit, scheme: "straight",
       weight: step.weight, reps: step.reps,
-      note: "", rir: null, warmup: true, pain: false, ts: Date.now() + i,
+      note: "", rir: null, warmup: true, pain: false, ts: pastDate ? null : Date.now() + i,
     }));
     if (!session) {
-      setData((d) => ({
-        ...d,
-        workouts: [...d.workouts, { id: uid(), date: today, planId: null, planName: "Freestyle", queue: [], sets: ramp }],
-      }));
+      addWorkout({ sets: ramp });
     } else {
       updateSession((w) => ({ ...w, sets: [...w.sets, ...ramp] }));
     }
@@ -1125,6 +1134,7 @@ export default function SwolleyMammoths({ host = PHONE }) {
             <div className="hd__ex">{openEx.name}</div>
             <div className="hd__date">
               {cfg.label}{queueItem?.sets ? ` · target ${queueItem.sets}×${queueItem.reps}` : ""}
+              {pastDate ? ` · ${prettyDate(pastDate)}` : ""}
             </div>
           </div>
           <button className="hd__unit" onClick={toggleUnit}>{unit}</button>
@@ -1270,7 +1280,7 @@ export default function SwolleyMammoths({ host = PHONE }) {
 
           <section className="sets">
             <div className="sets__hd">
-              <span>Today</span>
+              <span>{pastDate ? prettyDate(pastDate) : "Today"}</span>
               <span>{todaySets.length} set{todaySets.length === 1 ? "" : "s"}</span>
             </div>
             {todaySets.length === 0 ? <div className="empty">Nothing logged yet.</div>
@@ -1461,13 +1471,13 @@ export default function SwolleyMammoths({ host = PHONE }) {
         <header className="hd">
           <div className="hd__l">
             <div className="hd__ex">Session complete</div>
-            <div className="hd__date">{session.planName}</div>
+            <div className="hd__date">{session.planName}{pastDate ? ` · ${prettyDate(pastDate)}` : ""}</div>
           </div>
         </header>
         <main className="body">
           <div className="summarygrid">
             <div className="summarystat"><span className="summarystat__n">{summary.countedSets}</span><span className="summarystat__l">sets</span></div>
-            <div className="summarystat"><span className="summarystat__n">{summary.durationMin != null ? `${summary.durationMin}m` : "—"}</span><span className="summarystat__l">duration</span></div>
+            {!pastDate && <div className="summarystat"><span className="summarystat__n">{summary.durationMin != null ? `${summary.durationMin}m` : "—"}</span><span className="summarystat__l">duration</span></div>}
             <div className="summarystat"><span className="summarystat__n">{summary.tonnage > 0 ? `${round1(summary.tonnage)}${unit}` : "—"}</span><span className="summarystat__l">volume</span></div>
             <div className="summarystat"><span className="summarystat__n summarystat__n--gold">{summary.prs}</span><span className="summarystat__l">PR{summary.prs === 1 ? "" : "s"}</span></div>
           </div>
@@ -1479,7 +1489,7 @@ export default function SwolleyMammoths({ host = PHONE }) {
             </div>
           )}
 
-          <button className="log" onClick={() => setShowSummary(false)}>Done</button>
+          <button className="log" onClick={() => { setShowSummary(false); setPastDate(null); }}>Done</button>
         </main>
       </div>
     );
@@ -1521,9 +1531,20 @@ export default function SwolleyMammoths({ host = PHONE }) {
                 <span className="hero__headline">{homeVerdict.headline}</span>
               </button>
             )}
+            <div className="schemepick" role="group" aria-label="Session type">
+              <button className={pastDate ? "" : "on"} aria-pressed={!pastDate} onClick={() => setPastDate(null)}>Live session</button>
+              <button className={pastDate ? "on" : ""} aria-pressed={!!pastDate}
+                onClick={() => { if (!pastDate) setPastDate(todayKey(new Date(new Date().setDate(new Date().getDate() - 1)))); }}>Previous session</button>
+            </div>
+            {pastDate && (
+              <label className="pastday">
+                <span>Which day?</span>
+                <input type="date" value={pastDate} onChange={(e) => pickPastDate(e.target.value)} />
+              </label>
+            )}
             {!session ? (
               <>
-                <div className="prompt">Start today's session</div>
+                <div className="prompt">{pastDate ? `What did you do ${prettyDate(pastDate)}?` : "Start today's session"}</div>
                 <div className="cardgrid">
                   {data.plans.map((p) => (
                     <button className="planpick" key={p.id} onClick={() => pickOrStart(p, "start")}>
@@ -1599,7 +1620,7 @@ export default function SwolleyMammoths({ host = PHONE }) {
                 <button className="critique__x" onClick={() => setPlanCritique(null)} aria-label="dismiss">×</button>
               </div>
             )}
-            <div className="prompt">Tap a plan to load it into today</div>
+            <div className="prompt">Tap a plan to load it into {pastDate ? prettyDate(pastDate) : "today"}</div>
             <div className="cardgrid">
               {data.plans.map((p) => (
                 <div className="prow" key={p.id}>
@@ -1820,7 +1841,7 @@ export default function SwolleyMammoths({ host = PHONE }) {
                 const trend = pts.length > 1 ? pts[pts.length - 1] - pts[0] : 0;
                 const best = Math.max(...pts);
                 return (
-                  <button className="lift" key={ex.id} onClick={() => openExercise(ex.id)}>
+                  <button className="lift" key={ex.id} onClick={() => { setPastDate(null); openExercise(ex.id, today); }}>
                     <div className="lift__l">
                       <div className="lift__name"><CapDot capability={ex.capabilities?.[0]} />{ex.name}</div>
                       <div className="lift__meta">
@@ -1953,7 +1974,7 @@ export default function SwolleyMammoths({ host = PHONE }) {
         <div className="sheet" onClick={() => setPlanSheet(false)}>
           <div className="sheet__in" onClick={(e) => e.stopPropagation()}>
             <div className="sheet__hd">Load a plan</div>
-            <div className="sheet__hint">Its exercises get added to today's list.</div>
+            <div className="sheet__hint">Its exercises get added to this session's list.</div>
             <div className="sheet__list">
               {data.plans.map((p) => (
                 <button key={p.id} className="sheet__i" onClick={() => pickOrStart(p, "load")}>
@@ -2158,6 +2179,8 @@ const CSS = `
 
 .schemepick{display:flex;gap:6px;margin-bottom:12px;}
 .schemepick button{flex:1;padding:9px 4px;border:1px solid var(--line);border-radius:7px;font-family:var(--mono);font-size:10.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim);text-align:center;}
+.pastday{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 14px;margin-bottom:14px;border:1px solid var(--line);border-radius:8px;font-size:14px;}
+.pastday input{background:var(--raised);border:1px solid var(--line);border-radius:7px;color:var(--chalk);padding:9px 10px;font-size:16px;color-scheme:dark;}
 .schemepick button.on{background:var(--gold);color:#1A1D22;border-color:var(--gold);font-weight:600;}
 .entry__steppers--sub{margin-top:10px;}
 .hrfield{margin-top:10px;}

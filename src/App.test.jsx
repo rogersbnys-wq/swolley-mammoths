@@ -50,4 +50,48 @@ describe("SwolleyMammoths", () => {
     // first-ever set on this exercise is automatically a new best
     expect(await screen.findByText(/New best/)).toBeInTheDocument();
   });
+
+  const saved = () => JSON.parse(localStorage.getItem("swolleymammoths:v2"));
+  const logSquat = async () => {
+    fireEvent.click(screen.getByText("Freestyle — no plan"));
+    fireEvent.click(await screen.findByText("+ Add a single exercise"));
+    fireEvent.click(await screen.findByText("Back Squat"));
+    fireEvent.click(await screen.findByText("Back Squat"));
+    fireEvent.click(await screen.findByText("Log set"));
+  };
+
+  it("times a live session", async () => {
+    render(<App />);
+    await screen.findByText(/SWOLLEY/);
+    await logSquat();
+    expect(document.querySelector(".resttimer")).not.toBeNull();
+    expect(saved().workouts[0].sets[0].ts).toBeGreaterThan(0);
+  });
+
+  it("logs a previous session on its own date with nothing timed", async () => {
+    render(<App />);
+    await screen.findByText(/SWOLLEY/);
+    fireEvent.click(screen.getByText("Previous session"));
+    fireEvent.change(screen.getByLabelText("Which day?"), { target: { value: "2026-09-12" } });
+    await logSquat();
+    expect(document.querySelector(".resttimer")).toBeNull();
+    expect(saved().workouts).toHaveLength(1);
+    expect(saved().workouts[0].date).toBe("2026-09-12");
+    expect(saved().workouts[0].sets[0].ts).toBeNull();
+    fireEvent.click(screen.getByLabelText("back"));
+    fireEvent.click(await screen.findByText("Finish session"));
+    expect(screen.queryByText("duration")).toBeNull();
+    fireEvent.click(screen.getByText("Done"));
+    expect(await screen.findByText("Start today's session")).toBeInTheDocument();
+  });
+
+  it("won't take today or a future day as a previous session", async () => {
+    render(<App />);
+    await screen.findByText(/SWOLLEY/);
+    fireEvent.click(screen.getByText("Previous session"));
+    const before = screen.getByLabelText("Which day?").value;
+    fireEvent.change(screen.getByLabelText("Which day?"), { target: { value: "2999-01-01" } });
+    expect(await screen.findByText(/Pick a day before today/)).toBeInTheDocument();
+    expect(screen.getByLabelText("Which day?").value).toBe(before);
+  });
 });

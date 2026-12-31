@@ -332,7 +332,8 @@ export function weightedSets(workouts, ex, unit, bodyweight, sinceDays = 120) {
       if (reps < 1 || reps > 10) return; // reliable regression range (tightened from 12, Sept 2026 recon)
       const load = (ex.mode === "bodyweight" ? bodyweight || 0 : 0) + wIn(st, unit);
       if (load <= 0) return;
-      const age = st.ts ? (now - st.ts) / 86400000 : 0;
+      // a set logged after the fact has no clock time, so its age comes from the session's date
+      const age = st.ts ? (now - st.ts) / 86400000 : Math.max(0, ageDays(w.date, now));
       if (age > sinceDays) return;
       raw.push({ reps, load, age, rir: st.rir, date: w.date, implied: epley(load, reps) });
     })
